@@ -38,7 +38,7 @@ var DATA = (function () {
 
   const PLAYER_LEADER = {
     id: 'you', name: 'The Commander', country: 'Libertania', personality: 'player',
-    color: '#c9a227', desc: 'You. Destined ruler of the world (pending).',
+    color: '#2fb3a8', desc: 'You. Destined ruler of the world (pending).',
     face: { skin: '#e8b98c', hair: '#2e2a26', hairStyle: 'buzz', facial: 'none', acc: 'none', eyes: 'plain', mouth: 'stern', suit: '#2a2a2a', tie: '#c9a227' },
   };
 

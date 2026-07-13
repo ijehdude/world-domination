@@ -97,6 +97,10 @@ var GameMap = (function () {
       ctx.font = 'bold 12px Verdana, sans-serif';
       ctx.fillStyle = '#ddd';
       ctx.fillText('☠ ELIMINATED', s.cx, s.cy - s.r * 0.62 + 15);
+    } else if (n.isPlayer) {
+      ctx.font = 'bold 11px Verdana, sans-serif';
+      ctx.fillStyle = '#ffe27a';
+      ctx.fillText('★ YOU ★', s.cx, s.cy - s.r * 0.62 + 15);
     }
 
     // prepared-vehicle indicators (visible to all players)
@@ -248,7 +252,11 @@ var GameMap = (function () {
 
   // ---- animation system ----
   function play(drawFn, dur) {
-    return new Promise(res => anims.push({ t0: performance.now(), dur, draw: drawFn, resolve: res }));
+    return new Promise(res => {
+      anims.push({ t0: performance.now(), dur, draw: drawFn, resolve: res });
+      // Backstop: rAF pauses in background tabs; never leave the engine awaiting an anim.
+      setTimeout(res, dur + 1000);
+    });
   }
 
   function lerp(a, b, k) { return a + (b - a) * k; }

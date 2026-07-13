@@ -13,23 +13,35 @@ var UI = (function () {
   const money = n => '$' + Math.round(n).toLocaleString('en-US');
 
   // ---------------- targeting ----------------
-  // targeting: {want:'enemyCity'|'cityOrSite'|'enemy'|'carrier', nation?, cb(result)}
+  // targeting: {want:'enemyCity'|'cityOrSite'|'enemy'|'carrier', nation?, cb(hit|null)}
+  // pickTarget resolves with the clicked target, or null on cancel — it ALWAYS settles,
+  // so execute() can never be left awaiting forever.
   let targeting = null;
-  function setTargeting(want, opts, cb) {
-    targeting = Object.assign({ want, cb }, opts || {});
-    const msgs = {
-      enemyCity: 'Click an ENEMY CITY on the map',
-      cityOrSite: 'Click an enemy CITY or any RESOURCE SITE on the map',
-      enemy: 'Click an ENEMY PORTRAIT at the top right',
-      carrier: 'Click an ENEMY CARRIER at sea',
-    };
-    els.targetbanner.textContent = '🎯 ' + msgs[want] + ' — or press ✕ to cancel';
-    els.targetbanner.classList.remove('hidden');
+  function pickTarget(want, opts) {
+    return new Promise(res => {
+      targeting = Object.assign({ want, cb: res }, opts || {});
+      const msgs = {
+        enemyCity: 'Click an ENEMY CITY on the map',
+        cityOrSite: 'Click an enemy CITY or any RESOURCE SITE on the map',
+        enemy: 'Click an ENEMY PORTRAIT at the top right',
+        carrier: 'Click an ENEMY CARRIER at sea',
+      };
+      els.targetbanner.textContent = '🎯 ' + msgs[want] + ' — or click here to cancel';
+      els.targetbanner.classList.remove('hidden');
+      renderTopbar(); // enemy cards pick up the .targetable pulse
+    });
   }
-  function clearTargeting() {
+  // Settle the active targeting request exactly once (hit = null means cancelled).
+  function resolveTargeting(hit) {
+    if (!targeting) return;
+    const cb = targeting.cb;
     targeting = null;
     els.targetbanner.classList.add('hidden');
+    renderTopbar();
+    cb(hit);
   }
+  function clearTargeting() { resolveTargeting(null); }
+  const CANCELLED = { ok: false, msg: 'Cancelled.' };
   function cancelPending() {
     pending = null;
     clearTargeting();
@@ -90,10 +102,12 @@ var UI = (function () {
     const list = {
       military: [
         { id: 'gi', label: 'Infantry Assault', cost: C.gi, desc: 'Instant raid. Low damage to a city, or capture a resource site (65%).',
-          run: async () => new Promise(res => setTargeting('cityOrSite', null, async hit => {
-            if (hit.type === 'site') res(await Game.actions.gi(n, { site: hit.site.id }));
-            else res(await Game.actions.gi(n, { nation: hit.nation.id, ci: hit.nation.cities.indexOf(hit.city) }));
-          })) },
+          run: async () => {
+            const hit = await pickTarget('cityOrSite');
+            if (!hit) return CANCELLED;
+            if (hit.type === 'site') return Game.actions.gi(n, { site: hit.site.id });
+            return Game.actions.gi(n, { nation: hit.nation.id, ci: hit.nation.cities.indexOf(hit.city) });
+          } },
         { id: 'prepR', label: 'Prepare Rocket', cost: C.rocket, desc: 'Opens a silo (visible to all). Launch it NEXT turn with any payload, or lose it.',
           run: () => Game.actions.prepare(n, 'rocket') },
         { id: 'prepB', label: 'Prepare Bomber', cost: C.bomber, desc: 'Readies a bomber (visible to all). Launch NEXT turn. Stopped by Anti-Air.',
@@ -107,16 +121,22 @@ var UI = (function () {
         armed('sub') && { id: 'lS', label: '🔥 LAUNCH FROM SUB', cost: 0, hot: true, desc: 'Your sub is on station! Unstoppable. Pick payload and target.',
           run: () => launchFlow(n, 'sub') },
         { id: 'carrier', label: 'Aircraft Carrier', cost: C.carrier, desc: 'Mobile airbase. Sails toward a target coast over turns; strikes repeatedly when in range. Can be sunk.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.buyCarrier(n, en.id)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.buyCarrier(n, en.id) : CANCELLED;
+          } },
         myCarrier && { id: 'cstrike', label: '🔥 CARRIER STRIKE', cost: 0, hot: true, desc: 'Your carrier is in range of ' + st.nations[myCarrier.target].leader.country + '. Launch aircraft!',
           run: async () => {
             const pay = await payloadModal(n);
-            if (!pay) return { ok: false, msg: 'Cancelled.' };
-            return new Promise(res => setTargeting('enemyCity', { nation: myCarrier.target }, async hit =>
-              res(await Game.actions.carrierStrike(n, myCarrier.id, pay, hit.nation.cities.indexOf(hit.city)))));
+            if (!pay) return CANCELLED;
+            const hit = await pickTarget('enemyCity', { nation: myCarrier.target });
+            return hit ? Game.actions.carrierStrike(n, myCarrier.id, pay, hit.nation.cities.indexOf(hit.city)) : CANCELLED;
           } },
         enemyCarriers.length ? { id: 'sink', label: 'Attack Carrier', cost: C.attackCarrier, desc: 'Send subs & bombers after an enemy carrier at sea. 70% to sink it.',
-          run: async () => new Promise(res => setTargeting('carrier', null, async hit => res(await Game.actions.attackCarrier(n, hit.carrier.id)))) } : null,
+          run: async () => {
+            const hit = await pickTarget('carrier');
+            return hit ? Game.actions.attackCarrier(n, hit.carrier.id) : CANCELLED;
+          } } : null,
         { id: 'shAir', label: 'Anti-Air Defense', cost: Math.round(C.shieldAir * half), desc: 'Shields you THIS turn vs bombers & carrier strikes. Play it the turn an attack lands!',
           run: () => Game.actions.shield(n, 'air'), active: n.shieldAir },
         { id: 'shRock', label: 'Anti-Rocket Defense', cost: Math.round(C.shieldRocket * half), desc: 'Shields you THIS turn vs rockets. Subs cannot be intercepted.',
@@ -124,13 +144,18 @@ var UI = (function () {
         n.research.satellite && { id: 'sat', label: '🛰 FIRE SATELLITE', cost: C.satShot, hot: true,
           desc: n.satCooldown > 0 ? 'Recharging: ' + n.satCooldown + ' turn(s).' : 'Orbital superweapon. Massive damage. Ignores ALL defenses.',
           disabled: n.satCooldown > 0,
-          run: async () => new Promise(res => setTargeting('enemyCity', null, async hit =>
-            res(await Game.actions.satellite(n, hit.nation.id, hit.nation.cities.indexOf(hit.city))))) },
+          run: async () => {
+            const hit = await pickTarget('enemyCity');
+            return hit ? Game.actions.satellite(n, hit.nation.id, hit.nation.cities.indexOf(hit.city)) : CANCELLED;
+          } },
       ].filter(Boolean),
 
       covert: [
         { id: 'spy', label: 'Send Spy', cost: C.spy, desc: 'Reveal an enemy\'s treasury, stockpile & plans (ⓘ on their portrait). Big success steals money or tech.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.spy(n, en.id)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.spy(n, en.id) : CANCELLED;
+          } },
         { id: 'prop0', label: 'Propaganda: Leaflets', cost: C.prop[0], desc: '45% to convert citizens of an enemy city to your nation. Failure costs you citizens!',
           run: () => propFlow(n, 0) },
         { id: 'prop1', label: 'Propaganda: Radio', cost: C.prop[1], desc: '60% success. Bigger campaigns, better odds.',
@@ -143,27 +168,42 @@ var UI = (function () {
 
       diplomacy: [
         { id: 'giftS', label: 'Modest Gift', cost: C.giftS, desc: 'Send money. Opinion +6–12. Friends attack you less.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.gift(n, en.id, false)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.gift(n, en.id, false) : CANCELLED;
+          } },
         { id: 'giftL', label: 'Lavish Gift', cost: C.giftL, desc: 'Send a fortune. Opinion +14–25.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.gift(n, en.id, true)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.gift(n, en.id, true) : CANCELLED;
+          } },
         { id: 'mission', label: 'Diplomatic Mission', cost: C.mission, desc: 'Cheap charm offensive. Opinion −2…+12 (diplomacy is fickle).',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.mission(n, en.id)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.mission(n, en.id) : CANCELLED;
+          } },
         { id: 'pact', label: 'Non-Aggression Pact', cost: C.pact, desc: 'Needs their opinion of you ≥ 65. Most leaders honor pacts… most.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.pact(n, en.id)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.pact(n, en.id) : CANCELLED;
+          } },
         { id: 'demand', label: 'Demand Tribute', cost: 0, desc: 'Blackmail a leader: pay up or face attack. Refusal sours relations badly.',
-          run: async () => new Promise(res => setTargeting('enemy', null, async en => res(await Game.actions.demand(n, en.id)))) },
+          run: async () => {
+            const en = await pickTarget('enemy');
+            return en ? Game.actions.demand(n, en.id) : CANCELLED;
+          } },
         pactPartners.length ? { id: 'press', label: 'Joint Pressure', cost: C.pressure, desc: 'You and a pact partner squeeze a third leader for concessions.',
           run: async () => {
             let partner = pactPartners[0];
             if (pactPartners.length > 1) {
               partner = await modalChoice('Choose pact partner', '', pactPartners.map(p =>
                 ({ label: Game.state.nations[p].leader.name, value: p })), true);
-              if (partner == null) return { ok: false, msg: 'Cancelled.' };
+              if (partner == null) return CANCELLED;
             }
-            return new Promise(res => setTargeting('enemy', null, async en => {
-              if (en.id === partner) return; // can't pressure your partner
-              res(await Game.actions.pressure(n, partner, en.id));
-            }));
+            const en = await pickTarget('enemy');
+            if (!en) return CANCELLED;
+            if (en.id === partner) return { ok: false, msg: 'Pick someone other than your pact partner.' };
+            return Game.actions.pressure(n, partner, en.id);
           } } : null,
       ].filter(Boolean),
 
@@ -189,13 +229,13 @@ var UI = (function () {
 
   async function launchFlow(n, kind) {
     const pay = await payloadModal(n);
-    if (!pay) return { ok: false, msg: 'Cancelled.' };
-    return new Promise(res => setTargeting('enemyCity', null, async hit =>
-      res(await Game.actions.launch(n, kind, pay, hit.nation.id, hit.nation.cities.indexOf(hit.city)))));
+    if (!pay) return CANCELLED;
+    const hit = await pickTarget('enemyCity');
+    return hit ? Game.actions.launch(n, kind, pay, hit.nation.id, hit.nation.cities.indexOf(hit.city)) : CANCELLED;
   }
   async function propFlow(n, tier) {
-    return new Promise(res => setTargeting('enemyCity', null, async hit =>
-      res(await Game.actions.propaganda(n, tier, hit.nation.id, hit.nation.cities.indexOf(hit.city)))));
+    const hit = await pickTarget('enemyCity');
+    return hit ? Game.actions.propaganda(n, tier, hit.nation.id, hit.nation.cities.indexOf(hit.city)) : CANCELLED;
   }
 
   // ---------------- rendering ----------------
@@ -232,6 +272,7 @@ var UI = (function () {
   }
 
   function selectItem(it) {
+    if (busy) return; // stale handlers from a pre-busy render must not swap the selection mid-execute
     AUDIO.play('click');
     pending = { item: it };
     clearTargeting();
@@ -348,13 +389,42 @@ var UI = (function () {
         ib.onclick = ev => { ev.stopPropagation(); showIntel(en); };
         card.appendChild(ib);
       }
+      card.title = en.alive ? 'Click for ' + en.leader.name + "'s relations with the other leaders" : '';
       if (en.alive) card.onclick = () => {
-        if (targeting && targeting.want === 'enemy') {
-          const cb = targeting.cb; clearTargeting(); cb(en);
-        }
+        if (targeting && targeting.want === 'enemy') resolveTargeting(en);
+        else showRelations(en);
       };
       els.enemies.appendChild(card);
     }
+  }
+
+  function showRelations(en) {
+    AUDIO.play('click');
+    const st = Game.state;
+    const rows = st.nations.filter(m => m.id !== en.id && m.alive).map(m => {
+      const op = Math.round(en.opinions[m.id] ?? 50);
+      const col = op >= 65 ? '#5fd46f' : op >= 35 ? '#e8c84a' : '#e05a4a';
+      const name = m.isPlayer ? 'You (' + m.leader.country + ')' : m.leader.name;
+      return '<div class="relrow"><span class="relname">' + name + (en.pacts[m.id] ? ' 🕊' : '') + '</span>' +
+        '<div class="opbar"><div class="opfill" style="width:' + op + '%;background:' + col + '"></div></div>' +
+        '<span class="relnum">' + op + '</span></div>';
+    }).join('');
+    modal('<h3>🕊 Relations: ' + en.leader.name + '</h3>' +
+      '<p class="mdesc">How ' + en.leader.country + ' feels about the other leaders (🕊 = pact in force).</p>' +
+      '<div class="relrows">' + rows + '</div><button class="btn cancelbtn">Close</button>');
+    els.modalbox.querySelector('.cancelbtn').onclick = closeModal;
+  }
+
+  function showLog() {
+    const st = Game.state;
+    if (!st) return;
+    AUDIO.play('click');
+    const rows = st.log.slice(-100).reverse().map(e =>
+      '<div class="logrow ' + (e.cls || '') + '"><span class="logturn">T' + e.round + '</span>' + e.msg + '</div>'
+    ).join('');
+    modal('<h3>📰 GNN Event Log</h3><div class="logscroll">' + rows + '</div>' +
+      '<button class="btn cancelbtn">Close</button>');
+    els.modalbox.querySelector('.cancelbtn').onclick = closeModal;
   }
 
   function showIntel(en) {
@@ -386,10 +456,10 @@ var UI = (function () {
     while (tickerQueue.length > 14) tickerQueue.shift().remove();
   }
   function tickerLoop() {
-    tickerX -= 1.1;
+    tickerX -= 2.4;
     const first = els.tickertext.firstChild;
-    if (first && tickerX < -(first.offsetWidth + 40)) {
-      tickerX += first.offsetWidth + 40;
+    if (first && tickerX < -(first.offsetWidth + 28)) {
+      tickerX += first.offsetWidth + 28;
       // recycle so quiet periods still scroll
       if (tickerQueue.length > 3) { tickerQueue.shift(); first.remove(); }
       else els.tickertext.appendChild(first);
@@ -444,12 +514,12 @@ var UI = (function () {
     const tg = targeting;
     if (tg.want === 'enemyCity' && hit.type === 'city' && !hit.nation.isPlayer && hit.nation.alive && hit.city.pop > 0) {
       if (tg.nation != null && hit.nation.id !== tg.nation) return;
-      clearTargeting(); tg.cb(hit);
+      resolveTargeting(hit);
     } else if (tg.want === 'cityOrSite') {
-      if (hit.type === 'city' && !hit.nation.isPlayer && hit.nation.alive && hit.city.pop > 0) { clearTargeting(); tg.cb(hit); }
-      else if (hit.type === 'site' && hit.site.owner !== 0) { clearTargeting(); tg.cb(hit); }
+      if (hit.type === 'city' && !hit.nation.isPlayer && hit.nation.alive && hit.city.pop > 0) resolveTargeting(hit);
+      else if (hit.type === 'site' && hit.site.owner !== 0) resolveTargeting(hit);
     } else if (tg.want === 'carrier' && hit.type === 'carrier' && hit.carrier.owner !== 0) {
-      clearTargeting(); tg.cb(hit);
+      resolveTargeting(hit);
     }
   }
 
@@ -508,6 +578,10 @@ var UI = (function () {
     els.canvas.addEventListener('mouseleave', () => { els.tooltip.classList.add('hidden'); GameMap.setHover(null); });
     els.exec.onclick = execute;
     els.endturn.onclick = () => { AUDIO.play('click'); endTurn(); };
+    els.targetbanner.onclick = () => { if (targeting) cancelPending(); else els.targetbanner.classList.add('hidden'); };
+    const tw = document.getElementById('tickerwrap');
+    tw.title = 'Click to open the full event log';
+    tw.onclick = showLog;
     $('btn-sound').onclick = () => {
       const m = AUDIO.toggleMute();
       $('btn-sound').textContent = m ? '🔇' : '🔊';

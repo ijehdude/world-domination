@@ -195,6 +195,7 @@ body {
 #tooltip b { color: var(--gold); }
 #targetbanner {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  cursor: pointer;
   background: linear-gradient(180deg, rgba(160,32,32,0.95), rgba(110,16,16,0.95));
   border: 2px solid var(--gold);
   border-radius: 8px;
@@ -214,7 +215,9 @@ body {
   height: 26px;
   flex: none;
   overflow: hidden;
+  cursor: pointer;
 }
+#tickerwrap:hover { border-color: var(--gold-dark); }
 .tickerlabel {
   flex: none;
   background: linear-gradient(180deg, #d8514a, #7a1414);
@@ -231,7 +234,7 @@ body {
   white-space: nowrap;
   will-change: transform;
 }
-.titem { font-size: 11px; color: #e0d5b8; margin-right: 40px; }
+.titem { font-size: 11px; color: #e0d5b8; margin-right: 28px; }
 .titem.bad { color: #ff8a72; }
 .titem.good { color: #9fe88a; }
 .titem.warn { color: #f2d05a; }
@@ -342,6 +345,25 @@ body.aiturn #actionbar { opacity: 0.55; pointer-events: none; }
 .mopt span { display: block; font-size: 10px; color: #b3a68c; font-weight: normal; margin-top: 2px; }
 .mopt.disabled { opacity: 0.4; cursor: default; }
 .cancelbtn { padding: 7px 16px; font-size: 11px; }
+.relrows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.relrow { display: flex; align-items: center; gap: 8px; }
+.relrow .relname { width: 170px; font-size: 11.5px; color: #efe6d0; }
+.relrow .opbar { flex: 1; width: auto; }
+.relrow .relnum { width: 26px; text-align: right; font-size: 11px; color: var(--gold); font-weight: bold; }
+.logscroll {
+  max-height: 340px; overflow-y: auto;
+  border: 1px solid #3a2a1a; border-radius: 6px;
+  padding: 6px 10px; margin-bottom: 12px;
+  background: rgba(0,0,0,0.3);
+}
+.logscroll::-webkit-scrollbar { width: 8px; }
+.logscroll::-webkit-scrollbar-thumb { background: #4a3a28; border-radius: 4px; }
+.logrow { font-size: 11px; color: #e0d5b8; padding: 3px 0; border-bottom: 1px solid #241a10; line-height: 1.4; }
+.logrow.bad { color: #ff8a72; }
+.logrow.good { color: #9fe88a; }
+.logrow.warn { color: #f2d05a; }
+.logrow.turn { color: #8ab8e8; font-weight: bold; }
+.logturn { color: var(--gold); font-weight: bold; margin-right: 7px; font-size: 9.5px; }
 .inteltable { width: 100%; font-size: 11.5px; border-collapse: collapse; margin-bottom: 12px; }
 .inteltable td { padding: 4px 6px; border-bottom: 1px solid #3a2a1a; }
 .inteltable td:first-child { color: #b89a6a; }
