@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Global Domination 2</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- START SCREEN -->
+<div id="screen-start" class="screen">
+  <h1 class="logo">GLOBAL <span>DOMINATION</span> 2</h1>
+  <p class="tagline">Five nations. One winner. Choose the 4 rival leaders who will stand in your way.</p>
+  <p id="pickcount" class="pickcount">0 / 4 rivals selected</p>
+  <div id="roster"></div>
+  <div class="startbtns">
+    <button id="btn-start" class="bigbtn" disabled>▶ START CAMPAIGN</button>
+    <button id="btn-help" class="bigbtn alt">? HOW TO PLAY</button>
+  </div>
+</div>
+
+<!-- HELP SCREEN -->
+<div id="screen-help" class="screen hidden">
+  <h1 class="logo small">HOW TO PLAY</h1>
+  <div class="helpbox">
+    <p><b>Goal:</b> be the last leader standing, <i>or</i> control the majority of the world's
+    resource sites for 5 turns straight. A nation falls when its population hits zero or it goes
+    bankrupt with no income.</p>
+    <p><b>Turns:</b> you get <b>2 actions</b> per turn, then each AI leader takes 2 actions.
+    Everything costs money; income comes from city taxes (scaled to population) and the resource
+    sites you control. There is <b>no natural population growth</b> — propaganda is the only way
+    to gain citizens.</p>
+    <p><b>Strikes:</b> rockets, bombers and submarines take <b>two turns</b>: one action to
+    <i>prepare</i> (everyone sees it!), then next turn one action to choose a payload
+    (conventional / nuclear / bio) and a target city. Prepared vehicles not launched the next
+    turn are <b>wasted</b>. Infantry attacks are instant, cheap and weak — and can capture
+    resource sites.</p>
+    <p><b>Defense:</b> play Anti-Air or Anti-Rocket <i>on the turn an attack lands</i> — if you
+    were the target, it misses. Subs can never be intercepted; carriers must be hunted and sunk
+    at sea. Anti-Spy protection is passive.</p>
+    <p><b>Carriers:</b> a mobile airbase that steams toward a target coast over several turns,
+    then launches strikes every turn. Sink enemy carriers before they arrive!</p>
+    <p><b>Covert:</b> spies reveal an enemy's treasury, stockpile and plans (look for the ⓘ on
+    their portrait) and sometimes steal money or tech. Propaganda converts enemy citizens to your
+    cities — bigger campaigns, better odds, but failure costs you citizens.</p>
+    <p><b>Diplomacy:</b> every leader has an opinion of you (starts at 50). Attacks lower it;
+    gifts and missions raise it. High opinion unlocks non-aggression pacts and joint pressure.
+    Low opinion invites attacks. Anyone can demand tribute under threat of war — including you.</p>
+    <p><b>Development:</b> research bigger warheads, faster vehicles, better spies and defenses —
+    and eventually the orbital <b>satellite weapon</b> that ignores all defenses.</p>
+    <p><b>Controls:</b> mouse only. Pick an action, click a highlighted target on the map (or an
+    enemy portrait), then press <b>EXECUTE</b>. Hover anything on the map for exact figures.</p>
+  </div>
+  <div class="startbtns"><button id="btn-help-back" class="bigbtn">◀ BACK</button></div>
+</div>
+
+<!-- GAME SCREEN -->
+<div id="screen-game" class="screen hidden">
+  <div id="topbar">
+    <div id="playerpanel"></div>
+    <div id="enemies"></div>
+  </div>
+  <div id="mapwrap">
+    <canvas id="map" width="1280" height="640"></canvas>
+    <div id="tooltip" class="hidden"></div>
+    <div id="targetbanner" class="hidden"></div>
+  </div>
+  <div id="tickerwrap">
+    <span class="tickerlabel">📰 GNN</span>
+    <div id="ticker"><div id="tickertext"></div></div>
+  </div>
+  <div id="actionbar">
+    <div id="tabs"></div>
+    <div id="items"></div>
+    <div id="execwrap">
+      <div id="pendinginfo"></div>
+      <button id="btn-exec" class="execbtn" disabled>EXECUTE</button>
+      <div class="minibtns">
+        <button id="btn-endturn" class="btn">END TURN</button>
+        <button id="btn-sound" class="btn sq">🔊</button>
+        <button id="btn-help2" class="btn sq">?</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- END SCREEN -->
+<div id="screen-end" class="screen hidden">
+  <h1 id="endtitle" class="logo"></h1>
+  <p id="endtext" class="tagline"></p>
+  <div class="startbtns"><button id="btn-again" class="bigbtn">↻ PLAY AGAIN</button></div>
+</div>
+
+<!-- MODAL -->
+<div id="modal" class="hidden"><div id="modalbox"></div></div>
+
+<script src="js/audio.js"></script>
+<script src="js/data.js"></script>
+<script src="js/portraits.js"></script>
+<script src="js/map.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
