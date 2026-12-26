@@ -1,0 +1,7 @@
+{
+  "name": "world-domination-earth-pipeline",
+  "private": true,
+  "type": "module",
+  "description": "Offline pipeline that turns public-domain geodata into the game's Earth assets. Not needed to play or build.",
+  "dependencies": { "sharp": "^0.35.6" }
+}

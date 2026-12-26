@@ -1,51 +1,88 @@
-# Global Domination 2
+# World Domination
 
-A turn-based strategy browser game in the spirit of the classic mid-2000s Flash
-world-domination games. Vanilla JavaScript + Canvas — **no frameworks, no build step**.
+Eight powers, one planet, very few adults in the room.
 
-Pick 4 rival caricature leaders, then out-spend, out-scheme and out-nuke them across a
-5-nation world map.
+A turn-based grand strategy game on a living 3D Earth, for the browser. Conquer it, buy it, bribe it, vote yourself in charge of it, or make sure nobody else gets it.
 
-## How to play
+![A game in progress over Europe](docs/images/play.jpg)
 
-- **Goal:** be the last leader standing, *or* control the majority of the world's resource
-  sites for 5 consecutive turns. A nation is eliminated when its population hits zero or it
-  is bankrupt with no income.
-- **Turns:** you get **2 actions** per turn, then each AI leader takes 2 actions. Income
-  comes from city taxes (scaled to population) and captured resource sites (oil, mines,
-  industry). There is no natural population growth — propaganda is the only way to gain
-  citizens.
-- **Military:** rockets, bombers and submarines take two turns — *prepare* (visible to
-  everyone), then next turn choose a payload (conventional / nuclear / bio) and a target
-  city. Unlaunched prepared vehicles are wasted. Infantry is instant and cheap, and can
-  capture resource sites. Aircraft carriers steam toward an enemy coast over several turns
-  and strike repeatedly once in range — sink them at sea before they arrive.
-- **Defense:** play Anti-Air / Anti-Rocket *on the turn an attack lands* to intercept it.
-  Submarines can never be intercepted. Anti-Spy protection is passive.
-- **Covert:** spies reveal enemy treasuries, stockpiles and plans (ⓘ on their portrait)
-  and sometimes steal money or tech. Propaganda converts enemy citizens — or backfires.
-- **Diplomacy:** opinion scores drive AI targeting. Gifts and missions buy friendship,
-  which unlocks non-aggression pacts and joint pressure. Anyone can demand tribute under
-  threat of attack — including you.
-- **Development:** research bigger warheads, faster vehicles, better spies and defenses,
-  and the late-game orbital satellite weapon that ignores all defenses.
-- **Controls:** mouse only. Select an action, click a highlighted target, press **EXECUTE**.
-
-## Run locally
+## Play
 
 ```sh
-npx serve
+npm install
+npm run dev
 ```
 
-then open the printed URL — or simply open `index.html` in a browser (no server needed).
+Open the address it prints. You need Node 20.19 or newer, and a browser with WebGL 2. It has been tested on the engines behind Safari and Chrome, and has layouts for tablets and phones, upright and sideways.
 
-## Deploy on Vercel
+## The game
 
-1. Push this repo to GitHub.
-2. Go to [vercel.com/new](https://vercel.com/new) and import the repository.
-3. No settings needed — it's a static site served as-is. Click **Deploy**.
+- **88 regions and 35 seas** on a real Earth, with terrain, cities at night, weather and borders that follow your armies.
+- **Eight powers**, each with its own leader, strengths, personality and long memory. Rivals play by the same rules as you do.
+- **Five ways to win:** conquest, control of the world's oil and rares, Project OLYMPUS, election as Supreme Chancellor, or being the last one left. Nuclear winter is the way everyone loses.
+- **Orders** are the heart of a turn. Building, recruiting, moving, research and talking cost no Orders. Attacks, air strikes and naval battles each take an Order, and you start with three.
+- **Nothing is hidden.** Battle odds, treaty decisions, income and unrest all show their reasons before you commit.
+- **Six scenarios**, from four years of nervous peace to a war against all seven rivals at once.
+- **Sound with no recordings.** The score and every effect are synthesised as you play, and the orchestra gets more worried as the world does.
+
+An adviser called ARGUS explains the first few turns, and "Show me" takes you to whatever it is talking about. The Codex (press `H`) covers everything else.
+
+### Controls
+
+| | |
+|---|---|
+| Drag, scroll or pinch | Turn the globe, move closer |
+| Click or tap | Select a region, sea or fleet; a red region opens an attack plan |
+| Hold a finger on a button | What it does, and why it may be refusing |
+| Right-click | Send the selected army there |
+| `Space` | End turn |
+| `Tab` | Next army or fleet with something to do |
+| `1` to `6` | Diplomacy, Research, Economy, Shadow, Arsenal, Council |
+| `F` `L` `H` `M` | Your capital, Chronicle, Codex, mute |
+| `Z` | Undo the last order that has not touched a rival |
+| `Esc` | Cancel, close or pause |
+
+Everything can also be done from the keyboard alone: `Enter` steps into the open panel, `Tab` and the arrows move around it, and while you are choosing a target `Tab` goes through the places in reach and `Enter` takes one.
+
+Settings has text size (the layout and the map follow it), reduced motion, emblems on the map for players who cannot rely on colour, battle speed and picture detail. The game saves itself every turn, in this browser only, and there are five slots of your own. Starting another game offers to keep the one in progress.
+
+## Build and deploy
+
+```sh
+npm run build     # type-check, then write a static site to dist/
+npm run preview   # serve that build locally
+```
+
+`dist/` is plain files with relative paths, so any static host will do. On Vercel, import the repository: `vercel.json` holds the settings.
+
+## Working on it
+
+```sh
+npm test                                        # rules, scenarios, drawing resolution
+npm run sim -- --games 24 --turns 60 --workers 4  # AI against AI, for balance
+```
+
+| | |
+|---|---|
+| `src/core` | The rules. Pure, deterministic, plain JSON state |
+| `src/ai` | Rivals: reads the state, returns commands |
+| `src/content` | Powers, regions, units, technologies, events, scenarios |
+| `src/render` | The Earth, units, effects and camera |
+| `src/ui` | The interface |
+| `src/audio` | The synthesiser, score and effects |
+| `src/game` | Turn flow, staging, saves, settings, adviser |
+| `tools/earth` | How the map data was made (not needed to play) |
+
+[docs/DESIGN.md](docs/DESIGN.md) explains the design.
+
+## Credits
+
+- Land imagery and city lights: NASA Blue Marble and Black Marble.
+- Borders, coasts and places: Natural Earth.
+- Terrain: the Terrain Tiles open dataset on AWS.
+- Fonts, under the SIL Open Font License: Barlow, Barlow Condensed, League Gothic, Newsreader.
+- Built with Three.js, Preact and Vite.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). All characters are original parodies; any resemblance to
-actual politicians, living or voted out, is satirical.
+MIT, see [LICENSE](LICENSE). Every leader and power is invented. Any resemblance to actual politicians, living or voted out, is satire.
