@@ -1,12 +1,12 @@
 {
   "name": "World Domination",
   "short_name": "Domination",
-  "description": "Eight powers. One planet. A cinematic turn-based grand strategy game on a living 3D Earth.",
+  "description": "Five islands, five leaders, two actions a turn. Be the last nation with anybody left in it.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#04060a",
-  "theme_color": "#05080f",
+  "background_color": "#1c2126",
+  "theme_color": "#1c2126",
   "categories": ["games"],
   "icons": [
     { "src": "./icon-180.png", "sizes": "180x180", "type": "image/png" },

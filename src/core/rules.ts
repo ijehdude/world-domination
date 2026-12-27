@@ -1,146 +1,168 @@
-import { FACTIONS } from '../content/factions';
-import { REGION, TERRAIN, THEATERS, type TheaterId } from '../content/regions';
-import { TECH, TECHS } from '../content/techs';
-import { BUILDINGS, LAND_UNITS, MISSILES, SEA_UNITS, UNITS } from '../content/units';
-import { COASTS, LINKS, PORTS, REGION_IDS, SEA_LINKS, THEATER_REGIONS, within } from './map';
-import type { BuildingType, Difficulty, FactionId, FactionState, Fleet, GameState, MissileType, Pact, RegionState, Stack, UnitType } from './types';
+import { ITEMS, STOCK_MAX, type Item, type ItemId } from '../content/items';
+import type { Action, ActionKind, City, Deal, Difficulty, Game, LeaderId, Nation, Shield } from './types';
 
-export const stack = (p: Partial<Stack> = {}): Stack => ({ infantry: 0, armor: 0, air: 0, titan: 0, ...p });
-export const fleet = (p: Partial<Fleet> = {}): Fleet => ({ warship: 0, submarine: 0, carrier: 0, ...p });
-export const count = (o: Partial<Record<string, number>>): number => Object.values(o).reduce<number>((a, b) => a + (b ?? 0), 0);
-export const ground = (s: Partial<Stack>) => (s.infantry ?? 0) + (s.armor ?? 0) + (s.titan ?? 0);
-export const fac = (s: GameState, f: FactionId): FactionState => s.factions[f]!;
-export const has = (s: GameState, f: FactionId | null, t: string) => !!f && (s.factions[f]?.techs.includes(t) ?? false);
-export const key = (a: FactionId, b: FactionId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-export const pact = (s: GameState, a: FactionId, b: FactionId): Pact => s.pacts[key(a, b)]!;
-export const atWar = (s: GameState, a: FactionId | null, b: FactionId | null) => !!a && !!b && a !== b && (s.pacts[key(a, b)]?.war ?? 0) > 0;
-export const allied = (s: GameState, a: FactionId | null, b: FactionId | null) => !!a && !!b && (a === b || (s.pacts[key(a, b)]?.ally ?? false));
-/** Turns left on a truce. While one holds, neither side may go to war with the other by any road, including somebody else's war. */
-export const truceLeft = (s: GameState, a: FactionId, b: FactionId) => Math.max(0, (s.pacts[key(a, b)]?.truce ?? 0) - s.turn);
-export const living = (s: GameState) => s.order.filter((f) => fac(s, f).alive);
-export const rivals = (s: GameState, f: FactionId) => living(s).filter((x) => x !== f);
-export const enemies = (s: GameState, f: FactionId) => rivals(s, f).filter((x) => atWar(s, f, x));
-export const regionsOf = (s: GameState, f: FactionId) => REGION_IDS.filter((id) => s.regions[id]!.owner === f);
-export const readyOf = (r: RegionState): Stack => stack(Object.fromEntries(LAND_UNITS.map((u) => [u, Math.max(0, r.army[u] - r.spent[u])])));
-export const lvl = (r: RegionState, b: BuildingType) => r.buildings[b] ?? 0;
-export const shipsAt = (s: GameState, sea: string, f: FactionId): Fleet => s.seas[sea]!.fleets[f]?.ships ?? fleet();
-export const defconOf = (t: number) => (t >= 80 ? 1 : t >= 60 ? 2 : t >= 40 ? 3 : t >= 20 ? 4 : 5);
-export const defcon = (s: GameState) => defconOf(s.tension);
-export const dateOf = (turn: number) => { const m = turn - 1; return { month: m % 12, year: 2061 + Math.floor(m / 12) }; };
-export const effect = (s: GameState, id: string, f?: FactionId) => s.effects.some((e) => e.id === id && e.until >= s.turn && (f === undefined || e.target === null || e.target === f));
-export const DIFFICULTY: Record<Difficulty, { name: string; ai: number; you: number; wit: number; blurb: string }> = {
-  recruit: { name: 'Recruit', ai: 0.8, you: 1.15, wit: 0.55, blurb: 'Rivals are poorer and make mistakes. Learn the ropes.' }, officer: { name: 'Officer', ai: 1, you: 1, wit: 0.8, blurb: 'A fair fight. The way it was meant to be played.' },
-  general: { name: 'General', ai: 1.2, you: 1, wit: 0.95, blurb: 'Rivals earn 20% more and rarely blunder.' }, warlord: { name: 'Warlord', ai: 1.42, you: 1, wit: 1, blurb: 'Rivals earn 42% more and make none. You asked.' },
+export const ACTIONS: ActionKind[] = ['resources', 'production', 'technology', 'media', 'propaganda', 'diplomacy', 'defence', 'direct', 'prepared'];
+export const PER_TURN = 2;
+
+/** What each level of difficulty changes. Money and people in millions. */
+export const LEVELS: Record<Difficulty, { money: [mine: number, theirs: number]; pop: [number, number]; income: [number, number]; opinion: number; wits: number; spite: number; stock: boolean }> = {
+  easy: { money: [80, 30], pop: [120, 85], income: [1.7, 2.6], opinion: 62, wits: 0.45, spite: 0.5, stock: true },
+  normal: { money: [50, 40], pop: [105, 100], income: [1.75, 2.15], opinion: 56, wits: 0.7, spite: 0.7, stock: true },
+  hard: { money: [40, 50], pop: [100, 105], income: [2, 1.9], opinion: 46, wits: 1, spite: 1, stock: true },
 };
 
-// ---- costs ---------------------------------------------------------------------
-/** What the depots hold. Anything beyond it is lost when the turn ends. */
-export const STORAGE = { oil: 150, rares: 80 } as const;
-/** Turns that a cancelled alliance or non-aggression pact stays in force. Striking sooner is a betrayal. */
-export const NOTICE = 2;
-export function unitCost(f: FactionId, u: UnitType): { funds: number; rares: number } { let c = UNITS[u].cost; if (f === 'atlantic' && u !== 'infantry' && u !== 'titan') c *= 0.85; if (f === 'accord' && u === 'infantry') c *= 0.7; return { funds: Math.round(c), rares: UNITS[u].rares }; }
-export function buildCost(f: FactionId, b: BuildingType, level = 0): { funds: number; rares: number } { let c = BUILDINGS[b].cost * (1 + level * 0.4); if (f === 'mandate' && b === 'factory') c *= 0.75; if (f === 'concord' && b === 'fort') c *= 0.5; if (f === 'league' && b === 'mine') c *= 0.5; if (f === 'directorate' && b === 'silo') c *= 0.7; return { funds: Math.round(c), rares: BUILDINGS[b].rares }; }
-export function missileCost(s: GameState, f: FactionId, m: MissileType): { funds: number; rares: number } { let c = MISSILES[m].cost; if (f === 'directorate') c *= 0.7; if (effect(s, 'testban') && (m === 'nuke' || m === 'thermo')) c *= 2; return { funds: Math.round(c), rares: MISSILES[m].rares }; }
-export const SAT_COST = { recon: { funds: 120, rares: 4 }, aegis: { funds: 180, rares: 8 }, lance: { funds: 250, rares: 12 } } as const;
-export const OLYMPUS_COST = { funds: 280, rares: 10 }, OLYMPUS_TECHS = 16, OLYMPUS_TURNS = 4, OLYMPUS_COUNTDOWN = 5;
-export function annexCost(s: GameState, f: FactionId, id: string): { influence: number; funds: number } { const r = REGION[id]!, st = s.regions[id]!; let c = 11 + r.industry * 7 + r.oil * 3 + r.rares * 2 + fac(s, f).annexed * 3; if (st.lean === f) c *= 0.6; else if (st.lean) c *= 1.15; if (f === 'mandate') c *= 0.75; return { influence: Math.round(c), funds: Math.round(c * 7.5) }; }
-export const recruitCap = (s: GameState, id: string) => 2 + REGION[id]!.industry + (s.factions[s.regions[id]!.owner!]?.capital === id ? 3 : 0) - s.regions[id]!.raised;
-export const canRaise = (s: GameState, id: string) => { const r = s.regions[id]!; return !!r.owner && r.unrest < 50 && r.radiation === 0; };
+export const round1 = (n: number) => Math.round(n * 10) / 10;
+export const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
+export const nation = (g: Game, id: LeaderId): Nation => g.nations[id]!;
+/** A game to work on. What is past never changes, so it is shared rather than copied. */
+export const copy = (g: Game): Game => ({ ...structuredClone({ ...g, log: [], history: [] }), log: [...g.log], history: [...g.history] });
+export const people = (n: Nation) => round1(n.cities.reduce((a, c) => a + c.pop, 0));
+export const living = (g: Game) => g.order.filter((id) => nation(g, id).alive);
+export const rivals = (g: Game, of: LeaderId) => living(g).filter((id) => id !== of);
+export const has = (n: Nation, id: ItemId) => n.stock[id] ?? 0;
+export const opinionOf = (g: Game, whose: LeaderId, about: LeaderId) => nation(g, whose).opinion[about] ?? 50;
+export const truceLeft = (g: Game, a: LeaderId, b: LeaderId) => nation(g, a).truce[b] ?? 0;
+export const income = (g: Game, id: LeaderId) => Math.round(people(nation(g, id)) / LEVELS[g.difficulty].income[id === g.player ? 0 : 1]);
+/** How many things the workshops can finish in one turn: more hands, more weapons. */
+export const workshops = (n: Nation) => clamp(Math.ceil(people(n) / 16), 2, 8);
+export const mood = (o: number): 'hates' | 'dislikes' | 'neutral' | 'likes' | 'adores' => (o < 20 ? 'hates' : o < 40 ? 'dislikes' : o < 60 ? 'neutral' : o < 80 ? 'likes' : 'adores');
 
-// ---- economy -------------------------------------------------------------------
-export interface Line { label: string; value: number }
-export interface Books { funds: Line[]; oil: Line[]; rares: Line[]; science: Line[]; influence: Line[]; net: { funds: number; oil: number; rares: number; science: number; influence: number } }
-export const health = (r: RegionState) => (1 - r.unrest / 125) * (1 - r.ruin / 180) * (r.radiation > 0 ? 0.3 : 1) * (r.plague > 0 ? 0.65 : 1) * (1 - Math.min(0.6, (r.dead / Math.max(1, REGION[r.id]!.pop)) * 0.7));
-export function yieldOf(s: GameState, id: string) {
-  const r = s.regions[id]!, g = REGION[id]!, f = r.owner, h = health(r), t = (x: string) => has(s, f, x); const fund = g.industry * 5 * (1 + (t('automation') ? 0.1 : 0) + (t('fusion') ? 0.1 : 0)), fact = lvl(r, 'factory') * 7 * (f === 'mandate' ? 1.4 : 1) * (t('megafactories') ? 1.6 : 1);
-  const oil = g.oil ? g.oil + (t('drilling') ? 1 : 0) + lvl(r, 'rig') * 2 : 0, rares = g.rares ? (g.rares + (t('refining') ? 1 : 0) + lvl(r, 'mine')) * (f === 'league' ? 1.5 : 1) : 0;
-  return { funds: (fund + fact) * h, oil: oil * Math.min(1, h + 0.2), rares: rares * 0.5 * Math.min(1, h + 0.2), science: (g.industry * 0.4 + lvl(r, 'lab') * 4) * h, influence: lvl(r, 'media') * 1 };
-}
-export const theatersHeld = (s: GameState, f: FactionId) => (Object.keys(THEATERS) as TheaterId[]).filter((t) => THEATER_REGIONS[t].every((id) => s.regions[id]!.owner === f));
-export const armyOf = (s: GameState, f: FactionId) => { const n: Record<UnitType, number> = { infantry: 0, armor: 0, air: 0, titan: 0, warship: 0, submarine: 0, carrier: 0 }; for (const id of regionsOf(s, f)) for (const u of LAND_UNITS) n[u] += s.regions[id]!.army[u]; for (const sea of Object.values(s.seas)) { const x = sea.fleets[f]; if (x) for (const u of SEA_UNITS) n[u] += x.ships[u]; } return n; };
-export const tradeValue = (s: GameState, a: FactionId, b: FactionId) => Math.round((4 + 0.22 * (regionsOf(s, a).length + regionsOf(s, b).length)) * (effect(s, 'openmarkets') ? 1.5 : 1));
-export function books(s: GameState, f: FactionId): Books {
-  const F = fac(s, f), mine = regionsOf(s, f), sum = { funds: 0, oil: 0, rares: 0, science: 0, influence: 0 }; for (const id of mine) { const y = yieldOf(s, id); for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += y[k]; }
-  const D = DIFFICULTY[s.difficulty], m = F.human ? D.you : D.ai, funds: Line[] = [{ label: 'Regions', value: sum.funds }, { label: 'Capital', value: F.capital && s.regions[F.capital]?.owner === f ? 20 : 0 }];
-  for (const t of theatersHeld(s, f)) funds.push({ label: `Control of ${THEATERS[t].name}`, value: THEATERS[t].bonus });
-  let trade = 0, partners = 0, allies = 0; for (const x of rivals(s, f)) { const p = pact(s, f, x); if (p.trade && !p.war) { trade += tradeValue(s, f, x) * (f === 'syndicate' ? 2 : 1); partners++; } if (p.ally) allies++; } if (trade) funds.push({ label: 'Trade pacts', value: trade });
-  if (m !== 1) funds.push({ label: 'Difficulty', value: funds.reduce((a, l) => a + l.value, 0) * (m - 1) }); const gross = funds.reduce((a, l) => a + l.value, 0);
-  if (s.winter > 0) funds.push({ label: 'Nuclear winter', value: (-gross * s.winter) / 130 }); if (effect(s, 'sanctions', f) && s.effects.some((e) => e.id === 'sanctions' && e.target === f && e.until >= s.turn)) funds.push({ label: 'Sanctions', value: -gross * 0.2 }); if (effect(s, 'climate')) funds.push({ label: 'Climate Accord levy', value: -gross * 0.1 });
-  const a = armyOf(s, f); let keep = 0, fuel = 0; for (const u of [...LAND_UNITS, ...SEA_UNITS]) { keep += a[u] * (u === 'air' && has(s, f, 'swarms') ? 0 : UNITS[u].upkeep); fuel += a[u] * UNITS[u].oil; } if (has(s, f, 'fusion')) fuel *= 0.5; funds.push({ label: 'Armed forces', value: -keep });
-  const oil: Line[] = [{ label: 'Oil fields', value: sum.oil }, { label: 'Synthetic fuel', value: 5 }, { label: 'Fuel for engines', value: -fuel }], rares: Line[] = [{ label: 'Deposits', value: sum.rares }];
-  const science: Line[] = [{ label: 'Universities', value: 5 }, { label: 'Regions and labs', value: sum.science }]; if (f === 'accord') science.push({ label: 'Brain Gain', value: (5 + sum.science) * 0.25 }); if (m !== 1) science.push({ label: 'Difficulty', value: science.reduce((x, l) => x + l.value, 0) * (m - 1) * 0.6 });
-  const influence: Line[] = [{ label: 'Government', value: 3 }]; if (sum.influence) influence.push({ label: 'Media centres', value: sum.influence }); if (has(s, f, 'mass_media')) influence.push({ label: 'Mass Media', value: 2 }); if (partners) influence.push({ label: 'Trade pacts', value: partners * 0.5 }); if (allies) influence.push({ label: 'Alliances', value: allies }); if (f === 'concord') influence.push({ label: 'The Machinery', value: influence.reduce((x, l) => x + l.value, 0) * 0.5 });
-  const tot = (l: Line[]) => Math.round(l.reduce((x, y) => x + y.value, 0) * 10) / 10; return { funds, oil, rares, science, influence, net: { funds: Math.round(tot(funds)), oil: tot(oil), rares: tot(rares), science: tot(science), influence: tot(influence) } };
-}
-export const ordersPerTurn = (s: GameState, f: FactionId) => Math.max(1, 3 + (has(s, f, 'general_staff') ? 1 : 0) + (has(s, f, 'network') ? 1 : 0) + (theatersHeld(s, f).length ? 1 : 0) + (regionsOf(s, f).length >= 24 ? 1 : 0) - fac(s, f).stunned);
-export const agentsOf = (s: GameState, f: FactionId) => 1 + (has(s, f, 'tradecraft') ? 1 : 0) + (has(s, f, 'panopticon') ? 1 : 0);
-export const dry = (s: GameState, f: FactionId) => fac(s, f).oil <= 0 && books(s, f).net.oil < 0;
+export const canLearn = (n: Nation, id: ItemId) => !n.tech[id] && (ITEMS[id].needs === null || !!n.tech[ITEMS[id].needs!]);
+export const carriersIn = (n: Nation): Item[] => Object.values(ITEMS).filter((x) => x.kind === 'carrier' && has(n, x.id) > 0);
+export const fits = (carrier: ItemId, payload: ItemId) => (carrier === 'shuttle') === (payload === 'satellite') && ITEMS[payload].level <= ITEMS[carrier].lifts!;
+export const payloadsFor = (n: Nation, carrier: ItemId): Item[] => Object.values(ITEMS).filter((x) => x.kind === 'payload' && has(n, x.id) > 0 && fits(carrier, x.id));
 
-// ---- research ------------------------------------------------------------------
-export const techCost = (s: GameState, f: FactionId, id: string) => Math.round(TECH[id]!.cost * (1 - 0.06 * Math.min(4, rivals(s, f).filter((x) => has(s, x, id)).length)));
-export const canResearch = (s: GameState, f: FactionId, id: string) => { const t = TECH[id]!; return !has(s, f, id) && (t.tier === 1 || TECHS.some((x) => x.branch === t.branch && x.tier === t.tier - 1 && has(s, f, x.id))) && (!t.also || has(s, f, t.also)); };
+/** Chance that a broadcast at `target` wins people over rather than driving some of yours away. */
+export const swayChance = (me: Nation, them: Nation) => clamp(0.55 + (me.media - them.media) / 110, 0.1, 0.95);
+/** How many change sides if it works, in millions. */
+export const swayGain = (me: Nation, c: City) => round1(Math.min(c.pop, 1.2 + c.pop * (0.05 + me.media / 900)));
+/** Chance that a spy is caught. */
+export const caughtChance = (spy: ItemId, them: Nation) => (has(them, 'antispy') ? 0.8 - 0.1 * (ITEMS[spy].level - 1) : 0.22 - 0.05 * (ITEMS[spy].level - 1));
 
-// ---- sight and movement ----------------------------------------------------------
-/** Submarines are heard but not counted, unless they are yours, a satellite is watching, or you have someone inside. */
-export const countsSubs = (s: GameState, f: FactionId, owner: FactionId) => f === owner || fac(s, f).sats.recon || has(s, f, 'panopticon') || (fac(s, f).intel[owner] ?? 0) >= s.turn || allied(s, f, owner);
-export function sees(s: GameState, f: FactionId, id: string): boolean {
-  const F = fac(s, f); if (F.sats.recon || has(s, f, 'panopticon')) return true; const o = s.regions[id]!.owner; if (o === f || (o && allied(s, f, o)) || (o && (F.intel[o] ?? 0) >= s.turn)) return true;
-  return LINKS[id]!.some((l) => s.regions[l.to]!.owner === f) || PORTS[id]!.some((p) => count(shipsAt(s, p, f)) > 0);
+/** A rough measure of how frightening a nation is, from what anyone can see: its people, and what stands on the ramp. */
+export const might = (g: Game, id: LeaderId) => people(nation(g, id)) + (nation(g, id).ready ? 25 : 0);
+/** Chance that `to` says yes. Every term is explained to the player by `reasons`. */
+export function reasons(g: Game, from: LeaderId, to: LeaderId, deal: Deal): { label: string; value: number }[] {
+  const them = nation(g, to);
+  const o = opinionOf(g, to, from);
+  const gap = (might(g, from) - might(g, to)) / 100;
+  const hated = rivals(g, to).filter((x) => x !== from && opinionOf(g, to, x) < o).length;
+  if (deal.type === 'truce') {
+    return [
+      { label: 'Opinion of you', value: (o - 50) / 90 },
+      { label: 'Your money', value: deal.money / 60 },
+      { label: `${deal.turns} turns is ${deal.turns > 5 ? 'a long time' : 'soon over'}`, value: deal.turns > 7 ? -0.22 : deal.turns > 4 ? -0.08 : 0.06 },
+      { label: 'Your strength', value: clamp(gap * 0.45, -0.2, 0.3) },
+      { label: hated ? 'Has worse enemies' : 'You are the main enemy', value: hated ? 0.12 * Math.min(2, hated) : rivals(g, to).length > 1 ? -0.12 : -0.5 },
+      { label: 'Ordinary caution', value: 0.18 },
+    ];
+  }
+  if (deal.type === 'demand') {
+    return [
+      { label: 'Your strength', value: clamp(gap * 0.7, -0.4, 0.45) },
+      { label: 'A weapon on your ramp', value: nation(g, from).ready ? 0.3 : 0 },
+      { label: 'The size of the bill', value: -deal.money / 90 },
+      { label: them.money >= deal.money ? 'Can pay' : 'Cannot pay', value: them.money >= deal.money ? 0.08 : -1 },
+      { label: 'Opinion of you', value: (o - 50) / 220 },
+    ];
+  }
+  if (deal.type === 'rumour') {
+    return [{ label: 'Your propaganda power', value: 0.3 + nation(g, from).media / 220 }, { label: 'Opinion of you', value: (o - 50) / 160 }, { label: 'Opinion of the other', value: (50 - opinionOf(g, to, deal.about)) / 200 }];
+  }
+  return [{ label: 'Nobody refuses money', value: 1 }];
 }
-/** A sea is open unless somebody you are at war with has ships there. */
-export const seaOpen = (s: GameState, f: FactionId, sea: string) => !Object.entries(s.seas[sea]!.fleets).some(([x, v]) => atWar(s, f, x as FactionId) && count(v!.ships) > 0);
-export const seaHeld = (s: GameState, f: FactionId, sea: string) => { const x = shipsAt(s, sea, f); return x.warship + x.carrier > 0 && seaOpen(s, f, sea); };
-export const canalOpen = (s: GameState, f: FactionId, region: string) => { const o = s.regions[region]!.owner; return !o || !atWar(s, f, o); };
-export const seaSteps = (s: GameState, f: FactionId, sea: string) => SEA_LINKS[sea]!.filter((l) => !l.canal || canalOpen(s, f, l.canal)).map((l) => l.to);
-export function sailRange(s: GameState, f: FactionId, from: string): string[] { const n = f === 'atlantic' ? 3 : 2, seen = new Map([[from, 0]]); let edge = [from]; for (let d = 1; d <= n; d++) { const next: string[] = []; for (const a of edge) { if (a !== from && !seaOpen(s, f, a)) continue; for (const b of seaSteps(s, f, a)) if (!seen.has(b)) { seen.set(b, d); next.push(b); } } edge = next; } return [...seen.keys()].filter((x) => x !== from); }
-/** Everywhere units in a region may redeploy to this turn: friendly ground joined by land, strait or open water. */
-export function connected(s: GameState, f: FactionId, from: string): Set<string> {
-  const seen = new Set([from]), seas = new Set<string>(), q = [from]; const mine = (id: string) => s.regions[id]!.owner === f;
-  while (q.length) { const a = q.pop()!; for (const l of LINKS[a]!) if (mine(l.to) && !seen.has(l.to)) { seen.add(l.to); q.push(l.to); } const wave = PORTS[a]!.filter((p) => !seas.has(p) && seaOpen(s, f, p)); while (wave.length) { const p = wave.pop()!; if (seas.has(p)) continue; seas.add(p); for (const c of COASTS[p]!) if (mine(c) && !seen.has(c)) { seen.add(c); q.push(c); } for (const n of seaSteps(s, f, p)) if (!seas.has(n) && seaOpen(s, f, n)) wave.push(n); } }
-  seen.delete(from); return seen;
-}
-export type Via = 'land' | 'strait' | 'sea';
-/** How region a could assault region b: overland, across a strait, or over seas we hold. */
-export function route(s: GameState, f: FactionId, a: string, b: string): { via: Via; sea?: string; name?: string } | null {
-  const l = LINKS[a]!.find((x) => x.to === b); if (l) return { via: l.kind, name: l.name }; for (const p of PORTS[a]!) if (seaHeld(s, f, p)) { if (PORTS[b]!.includes(p)) return { via: 'sea', sea: p }; for (const q of seaSteps(s, f, p)) if (seaHeld(s, f, q) && PORTS[b]!.includes(q)) return { via: 'sea', sea: q }; } return null;
-}
-/** Every hostile region that troops in `from` could attack this turn. */
-export function targetsFrom(s: GameState, f: FactionId, from: string): string[] {
-  const near = new Set(LINKS[from]!.map((l) => l.to));
-  for (const p of PORTS[from]!) if (seaHeld(s, f, p)) for (const q of [p, ...seaSteps(s, f, p).filter((x) => seaHeld(s, f, x))]) for (const c of COASTS[q]!) near.add(c);
-  return [...near].filter((x) => x !== from && s.regions[x]!.owner !== f && hostile(s, f, x) && route(s, f, from, x));
-}
-export const sourcesFor = (s: GameState, f: FactionId, target: string) => regionsOf(s, f).filter((id) => id !== target).map((id) => ({ id, r: route(s, f, id, target) })).filter((x): x is { id: string; r: NonNullable<ReturnType<typeof route>> } => !!x.r);
-export const airRange = (s: GameState, f: FactionId) => 2 + (has(s, f, 'stealth') ? 1 : 0);
-export const airFor = (s: GameState, f: FactionId, target: string) => regionsOf(s, f).filter((id) => readyOf(s.regions[id]!).air > 0 && within(id, airRange(s, f)).includes(target));
-/** Seas from which our guns can reach a region's coast. */
-export const guns = (s: GameState, f: FactionId, id: string) => PORTS[id]!.filter((p) => count(shipsAt(s, p, f)) > 0);
-export const hostile = (s: GameState, f: FactionId, id: string) => { const o = s.regions[id]!.owner; return o === null || atWar(s, f, o); };
-export const silos = (s: GameState, f: FactionId) => { let n = 0; for (const id of regionsOf(s, f)) n += lvl(s.regions[id]!, 'silo'); if (has(s, f, 'slbm')) n += armyOf(s, f).submarine; return n; };
-export const spaceport = (s: GameState, f: FactionId) => regionsOf(s, f).find((id) => lvl(s.regions[id]!, 'spaceport') > 0) ?? null;
-export function interceptChance(s: GameState, target: string, m: MissileType, by: FactionId): number { const o = s.regions[target]!.owner; let miss = 1; const grid = has(s, o, 'interceptors'), p = 0.3 + (grid ? 0.2 : 0); for (let i = 0; i < lvl(s.regions[target]!, 'flak'); i++) miss *= 1 - p; if (grid && o) for (const l of LINKS[target]!) if (s.regions[l.to]!.owner === o) for (let i = 0; i < lvl(s.regions[l.to]!, 'flak'); i++) miss *= 1 - p * 0.5; if (o && fac(s, o).sats.aegis) miss *= 0.8; void by; const c = 1 - miss; return Math.min(0.92, m === 'thermo' ? c * 0.75 : m === 'cruise' ? c * 1.1 : c); }
+export const yesChance = (g: Game, from: LeaderId, to: LeaderId, deal: Deal) => clamp(reasons(g, from, to, deal).reduce((a, r) => a + r.value, 0), 0, deal.type === 'gift' ? 1 : 0.95);
 
-// ---- power and progress ------------------------------------------------------------
-export const strength = (s: GameState, f: FactionId) => { const a = armyOf(s, f); let n = 0; for (const u of [...LAND_UNITS, ...SEA_UNITS]) n += a[u] * (UNITS[u].atk + UNITS[u].def + UNITS[u].hp / 5); return n + (fac(s, f).arsenal.nuke * 22 + fac(s, f).arsenal.thermo * 40); };
-export const score = (s: GameState, f: FactionId) => Math.round(regionsOf(s, f).reduce((a, id) => a + 6 + REGION[id]!.industry * 4, 0) + strength(s, f) * 0.35 + fac(s, f).techs.length * 9 + fac(s, f).olympus * 40);
-/** How many regions win the game. In a race against a deadline, only the player has the lower bar. */
-export const conquestGoal = (s: GameState, f: FactionId = s.player) => (f === s.player ? Math.ceil(REGION_IDS.length * s.options.conquest) : worldGoal(s));
-/** The bar everybody else is held to. Rivals also judge the player by it, or a low goal would make the player look like a tyrant on turn four. */
-export const worldGoal = (s: GameState) => Math.ceil(REGION_IDS.length * (s.flags.deadline ? Math.max(0.5, s.options.conquest) : s.options.conquest));
-const WORLD_OUTPUT = REGION_IDS.reduce((a, id) => a + REGION[id]!.oil + REGION[id]!.rares, 0);
-export const resourceShare = (s: GameState, f: FactionId) => regionsOf(s, f).reduce((a, id) => a + REGION[id]!.oil + REGION[id]!.rares, 0) / WORLD_OUTPUT;
-export const HEGEMONY_SHARE = 0.5, HEGEMONY_TURNS = 5;
-export const terrainOf = (id: string) => TERRAIN[REGION[id]!.terrain];
-export const factionName = (f: FactionId | null) => (f ? FACTIONS[f].short : 'Independent');
-export const regionName = (id: string) => REGION[id]?.name ?? id;
+export const priceOf = (buy: Partial<Record<ItemId, number>>) => Object.entries(buy).reduce((a, [id, n]) => a + ITEMS[id as ItemId].cost * n!, 0);
+export const countOf = (buy: Partial<Record<ItemId, number>>) => Object.values(buy).reduce((a, n) => a + n!, 0);
 
-// ---- construction --------------------------------------------------------------
-export const slots = (id: string) => 3 + REGION[id]!.industry;
-export const usedSlots = (r: RegionState) => count(r.buildings);
-export const effectOn = (s: GameState, id: string, f: FactionId) => s.effects.some((e) => e.id === id && e.target === f && e.until >= s.turn);
-/** Annexations already made this turn, and how many are allowed. */
-export const annexedNow = (s: GameState, f: FactionId) => { const k = s.flags[`annex:${f}`] ?? 0; return Math.floor(k / 10) === s.turn ? k % 10 : 0; };
-export const annexLimit = (s: GameState, f: FactionId) => (s.flags.spree && f === s.player ? 2 : 1);
-/** Regions a power may annex: neutral, and touching its ground or a shared sea it has a port on. */
-export const touches = (s: GameState, f: FactionId, id: string) => LINKS[id]!.some((l) => s.regions[l.to]!.owner === f) || PORTS[id]!.some((p) => count(shipsAt(s, p, f)) > 0 || COASTS[p]!.some((c) => s.regions[c]!.owner === f));
-export const nukesAllowed = (s: GameState, m: MissileType) => (s.options.nukes || m === 'cruise') && defcon(s) <= MISSILES[m].defcon;
+/** Why an action is not possible, or null if it is. `me` may already include the other action planned for this turn. */
+export function refuse(g: Game, who: LeaderId, a: Action, me: Nation = nation(g, who)): string | null {
+  if (me.sick.includes(a.kind)) return 'Shut by illness this turn.';
+  const enemy = (t: LeaderId, city: number, doing: string): string | null => {
+    const n = g.nations[t];
+    if (!n || t === who) return 'Choose a rival.';
+    if (!n.alive) return 'That nation has fallen.';
+    if (truceLeft(g, who, t) > 0) return `You have a truce, so ${doing} is not possible.`;
+    const c = n.cities[city];
+    if (!c) return 'Choose a city.';
+    return c.pop <= 0 ? 'Nobody lives there any more.' : null;
+  };
+  switch (a.kind) {
+    case 'resources': case 'media': return null;
+    case 'production': {
+      const n = countOf(a.buy);
+      if (!n) return 'Choose something to build.';
+      for (const [id, k] of Object.entries(a.buy) as [ItemId, number][]) {
+        if (k < 0 || !Number.isInteger(k)) return 'That is not a number of things.';
+        if (k && !me.tech[id]) return `You do not know how to build ${ITEMS[id].plural.toLowerCase()} yet.`;
+        if (has(me, id) + k > STOCK_MAX) return `You can keep ${STOCK_MAX} of each.`;
+      }
+      if (n > workshops(me)) return `Your people can finish ${workshops(me)} things a turn.`;
+      return priceOf(a.buy) > me.money ? 'You cannot afford that.' : null;
+    }
+    case 'technology': return me.tech[a.item] ? 'You already know this.' : !canLearn(me, a.item) ? `Learn ${ITEMS[ITEMS[a.item].needs!].name} first.` : ITEMS[a.item].study > me.money ? 'You cannot afford that.' : null;
+    case 'propaganda': return enemy(a.target, a.city, 'a broadcast');
+    case 'defence': return !a.items.length ? 'Choose a battery.' : a.items.some((i) => !has(me, i)) ? 'You have none in stock.' : null;
+    case 'direct': {
+      const x = ITEMS[a.item];
+      if (x.kind !== 'troops' && x.kind !== 'spy') return 'Choose troops or a spy.';
+      return !has(me, a.item) ? 'You have none in stock.' : enemy(a.target, a.city, 'an attack');
+    }
+    case 'prepared': {
+      if (a.step === 'prepare') return me.ready ? 'There is already a weapon on the ramp.' : ITEMS[a.item].kind !== 'carrier' ? 'That cannot be launched.' : !has(me, a.item) ? 'You have none in stock.' : null;
+      if (!me.ready) return 'Prepare a weapon first.';
+      if (!a.shots.length) return 'Choose a payload and a city.';
+      if (a.shots.length > ITEMS[me.ready].shots!) return 'It cannot carry that many.';
+      const used: Partial<Record<ItemId, number>> = {};
+      for (const s of a.shots) {
+        if (ITEMS[s.payload].kind !== 'payload' || !fits(me.ready, s.payload)) return `${ITEMS[me.ready].name} cannot carry that.`;
+        used[s.payload] = (used[s.payload] ?? 0) + 1;
+        if (used[s.payload]! > has(me, s.payload)) return 'You do not have enough of those.';
+        const no = enemy(s.target, s.city, 'an attack');
+        if (no) return no;
+      }
+      return null;
+    }
+    case 'diplomacy': {
+      const n = g.nations[a.target];
+      if (!n || a.target === who) return 'Choose a rival.';
+      if (!n.alive) return 'That nation has fallen.';
+      const d = a.deal;
+      if ((d.type === 'gift' || d.type === 'truce') && d.money > me.money) return 'You cannot afford that.';
+      if (d.type === 'truce' && truceLeft(g, who, a.target) > 0) return 'You already have a truce.';
+      if (d.type === 'rumour') return d.about === who || d.about === a.target || !g.nations[d.about]?.alive ? 'Choose someone to talk about.' : null;
+      return d.type !== 'truce' && d.money <= 0 ? 'Choose an amount.' : null;
+    }
+  }
+}
+
+/** This nation as it will be once the planned paperwork is done, so that what is planned first can be used by what is planned second. */
+export function preview(g: Game, who: LeaderId, plan: Action[]): Nation {
+  const was = nation(g, who);
+  const n: Nation = { ...was, stock: { ...was.stock }, tech: { ...was.tech } };
+  const by = (k: ActionKind) => plan.find((a) => a.kind === k);
+  if (by('resources')) n.money += income(g, who);
+  const p = by('production');
+  if (p?.kind === 'production') { n.money -= priceOf(p.buy); for (const [id, k] of Object.entries(p.buy) as [ItemId, number][]) n.stock[id] = has(n, id) + k; }
+  const t = by('technology');
+  if (t?.kind === 'technology') { n.money -= ITEMS[t.item].study; n.tech[t.item] = true; }
+  const d = by('diplomacy');
+  if (d?.kind === 'diplomacy' && (d.deal.type === 'gift' || d.deal.type === 'truce')) n.money -= d.deal.money;
+  return n;
+}
+/** Problems with a whole plan: what fits alone may not fit together. */
+export function refusePlan(g: Game, who: LeaderId, plan: Action[]): string | null {
+  if (plan.length > PER_TURN) return 'Two actions a turn.';
+  if (new Set(plan.map((a) => a.kind)).size !== plan.length) return 'The two actions have to be different.';
+  for (const a of plan) {
+    const no = refuse(g, who, a, preview(g, who, plan.filter((x) => x !== a)));
+    if (no) return no;
+  }
+  // Two bills, one treasury: money spent twice shows up here.
+  return preview(g, who, plan).money < 0 ? 'You cannot afford both.' : null;
+}
+
+/** Everyone with something on the ramp who could aim it at `me`. */
+export const threats = (g: Game, me: LeaderId) => rivals(g, me).filter((r) => nation(g, r).ready && !truceLeft(g, r, me));
+export const shieldFor = (carrier: ItemId): Shield | null => ITEMS[carrier].stoppedBy ?? null;

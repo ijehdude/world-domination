@@ -11,7 +11,7 @@ export function Trouble({ title, text, children }: { title: string; text: string
     <div class="loading trouble" role="alert">
       <h1>{title}</h1>
       <p>{text}</p>
-      <div><Btn big kind="gold" onClick={reload}>Try again</Btn>{children}</div>
+      <div><Btn big kind="go" onClick={reload}>Try again</Btn>{children}</div>
     </div>
   );
 }
@@ -22,6 +22,6 @@ export function Guard({ children }: { children: ComponentChildren }) {
     console.error(e);
     screen.value = 'loading'; // whatever broke must not be written over the last good save
   });
-  if (error) return <Trouble title="Something broke" text="That one is our fault, not yours. Your game was saved when this turn began, and starting again will bring it back." />;
+  if (error) return <Trouble title="Something broke" text="That one is our fault, not yours. Your game was saved at the last turn, and starting again will bring it back." />;
   return <>{children}</>;
 }

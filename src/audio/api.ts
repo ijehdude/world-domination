@@ -1,7 +1,7 @@
 /** Every sound the game can ask for. */
 export type Sfx =
-  | 'click' | 'open' | 'close' | 'confirm' | 'deny' | 'coin' | 'build' | 'recruit' | 'march' | 'battle' | 'boom' | 'jet' | 'naval' | 'sail' | 'launch' | 'siren' | 'nuke' | 'intercept'
-  | 'lance' | 'tech' | 'annex' | 'treaty' | 'war' | 'betray' | 'revolt' | 'capture' | 'lost' | 'gavel' | 'story' | 'message' | 'defcon' | 'turn' | 'end' | 'victory' | 'defeat' | 'tick' | 'covert';
+  | 'click' | 'open' | 'close' | 'confirm' | 'deny' | 'coin' | 'build' | 'march' | 'battle' | 'boom' | 'jet' | 'naval' | 'sail' | 'launch' | 'siren' | 'nuke' | 'intercept'
+  | 'lance' | 'tech' | 'annex' | 'treaty' | 'capture' | 'lost' | 'message' | 'defcon' | 'turn' | 'end' | 'victory' | 'defeat' | 'tick' | 'covert';
 export type Score = 'title' | 'game' | 'victory' | 'defeat' | 'silent';
 export interface Sound {
   play(name: Sfx, o?: { gain?: number; pan?: number; delay?: number }): void;

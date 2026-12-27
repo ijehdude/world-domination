@@ -2,17 +2,15 @@ import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ICONS, type IconName } from '../content/icons';
-import { FACTIONS, type FactionId } from '../content/factions';
-import type { Line } from '../core/rules';
+import { LEADERS, type LeaderId } from '../content/leaders';
 import { sfx } from '../game/controller';
-import { media, settings, touch } from '../game/settings';
+import { touch } from '../game/settings';
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
 export const signed = (n: number, digits = 0) => `${n > 0 ? '+' : n < 0 ? '\u2212' : ''}${Math.abs(n).toFixed(digits)}`;
 export const percent = (n: number) => `${Math.round(n * 100)}%`;
-/** How long a treaty has to run, given the turns left on it. */
-export const lasts = (n: number) => (n <= 0 ? 'ends this turn' : `${n} turn${n === 1 ? '' : 's'} left`);
-export const colorOf = (f: FactionId | null) => (f ? FACTIONS[f].color : '#8a929d');
+export const turns = (n: number) => `${n} turn${n === 1 ? '' : 's'}`;
+export const colorOf = (id: LeaderId) => LEADERS[id].color;
 
 export function Icon({ name, size, class: cls }: { name: IconName; size?: number; class?: string }) {
   return <svg class={cx('icon', cls)} viewBox="0 0 24 24" aria-hidden="true" style={size ? { width: `${size / 16}rem`, height: `${size / 16}rem` } : undefined}><path d={ICONS[name]} fill="currentColor" fill-rule="evenodd" /></svg>;
@@ -34,7 +32,7 @@ export function Tip({ tip, side = 'top', children, class: cls, block }: { tip: C
   const hide = () => { open.current = false; hideTip(); };
   const lift = () => clearTimeout(timer.current);
   useEffect(() => () => { lift(); if (open.current) hideTip(); }, []);
-  useEffect(() => { if (open.current && tipped.value) show(); }, [tip]);
+  useEffect(() => { if (open.current && tipped.value) { if (tip) show(); else hide(); } }, [tip]);
   return (
     <span
       ref={ref} class={cx('tip', block && 'block', cls)}
@@ -75,7 +73,7 @@ export function TipLayer() {
 }
 
 /** An itemised sum: the reason behind every number in the game. */
-export function Lines({ lines, total, unit = '', digits = 0, title, scale = 1, note }: { lines: Line[]; total?: number; unit?: string; digits?: number; title?: ComponentChildren; scale?: number; note?: ComponentChildren }) {
+export function Lines({ lines, total, unit = '', digits = 0, title, scale = 1, note }: { lines: { label: string; value: number }[]; total?: number; unit?: string; digits?: number; title?: ComponentChildren; scale?: number; note?: ComponentChildren }) {
   return (
     <div class="lines">
       {title && <h5>{title}</h5>}
@@ -87,7 +85,7 @@ export function Lines({ lines, total, unit = '', digits = 0, title, scale = 1, n
 }
 
 // ---- controls ---------------------------------------------------------------------------------------
-interface BtnProps { children?: ComponentChildren; icon?: IconName; onClick?: () => void; kind?: 'gold' | 'plain' | 'danger' | 'ghost'; no?: string | null; tip?: ComponentChildren; side?: Side; class?: string; big?: boolean; on?: boolean; sound?: Parameters<typeof sfx>[0] | null; label?: string; type?: 'button' }
+interface BtnProps { children?: ComponentChildren; icon?: IconName; onClick?: () => void; kind?: 'go' | 'plain' | 'danger' | 'ghost'; no?: string | null; tip?: ComponentChildren; side?: Side; class?: string; big?: boolean; on?: boolean; sound?: Parameters<typeof sfx>[0] | null; label?: string; type?: 'button' }
 /** A button that explains itself when it cannot be pressed. */
 export function Btn({ children, icon, onClick, kind = 'plain', no, tip, side, class: cls, big, on, sound = 'click', label }: BtnProps) {
   const b = (
@@ -133,13 +131,6 @@ export function Choice<T extends string | number>({ value, options, onChange, la
     </div>
   );
 }
-/** What something costs, with the parts you cannot afford picked out. */
-export function Cost({ funds, rares, influence, have }: { funds?: number; rares?: number; influence?: number; have?: { funds: number; rares: number; influence: number } }) {
-  const one = (icon: IconName, n: number | undefined, h: number | undefined) => (n ? <span class={cx('cost', h !== undefined && h < n && 'short')}><Icon name={icon} />{n}</span> : null);
-  return <span class="costs">{one('funds', funds, have?.funds)}{one('rares', rares, have?.rares)}{one('influence', influence, have?.influence)}</span>;
-}
-export const Tag = ({ f }: { f: FactionId | null }) => <span class="tag" style={{ '--c': colorOf(f) }}>{f ? FACTIONS[f].short : 'Independent'}</span>;
-
 /** A window over the map. */
 export function Frame({ title, sub, icon, onClose, children, class: cls, aside }: { title: string; sub?: ComponentChildren; icon?: IconName; onClose?: () => void; children: ComponentChildren; class?: string; aside?: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -162,8 +153,6 @@ export function Frame({ title, sub, icon, onClose, children, class: cls, aside }
     </div>
   );
 }
-/** Windows take the keyboard when they appear. */
-export const grab = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 
 /** Numbers that roll to their new value instead of jumping. */
 export function Roll({ n, digits = 0 }: { n: number; digits?: number }) {
@@ -179,9 +168,4 @@ export function Roll({ n, digits = 0 }: { n: number; digits?: number }) {
     return () => cancelAnimationFrame(id);
   }, [n]);
   return <>{v.toFixed(digits)}</>;
-}
-export function useMedia(q: string): boolean {
-  const [on, set] = useState(() => media(q).matches);
-  useEffect(() => { const m = media(q); const f = () => set(m.matches); m.addEventListener('change', f); f(); return () => m.removeEventListener('change', f); }, [q, settings.value.scale]);
-  return on;
 }

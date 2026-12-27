@@ -1,102 +1,97 @@
-/**
- * Headless balance simulator: eight AIs, no graphics, many games.
- *   npm run sim -- --games 20 --turns 120 --seed 1 [--workers 5] [--json]
- * Games are independent, so with --workers they are shared out between processes.
- */
-import { spawn } from 'node:child_process';
-import { think } from '../src/ai/think';
-import { FACTION_IDS } from '../src/content/factions';
-import { apply } from '../src/core/engine';
-import { books, defcon, fac, living, regionsOf } from '../src/core/rules';
+import { LEADER_IDS, type LeaderId } from '../src/content/leaders';
+import { ITEMS, ofLine, type ItemId, type Shield } from '../src/content/items';
+import { think, thinkAll } from '../src/core/ai';
+import { answer, resolve } from '../src/core/resolve';
+import { canLearn, carriersIn, has, living, nation, opinionOf, payloadsFor, people, preview, refusePlan, rivals, threats, truceLeft } from '../src/core/rules';
+import { rand } from '../src/core/rng';
 import { newGame } from '../src/core/setup';
-import type { FactionId, GameState } from '../src/core/types';
+import type { Action, Difficulty, Game } from '../src/core/types';
 
-const arg = (name: string, d: number) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? d : Number(process.argv[i + 1]); };
-const games = arg('games', 8);
-const turns = arg('turns', 120);
-const seed0 = arg('seed', 1);
-
-export interface Result {
-  seed: number; turn: number; kind: string; winner: FactionId | null; nukes: number; winter: number; wars: number; battles: number; wins: number; annexed: number; revolts: number; eliminated: number; neutral: number[];
-  regions: Record<string, number[]>; funds: Record<string, number[]>; ms: number; defcon2: number; commands: Record<string, number>; thinkMax: number; took: Record<string, number>; techs: number[];
-}
-
-export function play(seed: number, maxTurns: number): Result {
-  const s: GameState = newGame({ player: FACTION_IDS[seed % 8]!, difficulty: 'officer', seed, options: { events: false } });
-  for (const f of s.order) fac(s, f).human = false;
-  const r: Result = { seed, turn: 0, kind: 'none', winner: null, nukes: 0, winter: 0, wars: 0, battles: 0, wins: 0, annexed: 0, revolts: 0, eliminated: 0, neutral: [], regions: {}, funds: {}, ms: 0, defcon2: 0, commands: {}, thinkMax: 0, took: {}, techs: [] };
-  for (const f of FACTION_IDS) { r.regions[f] = []; r.funds[f] = []; }
-  const t0 = performance.now();
-  while (!s.outcome && s.turn <= maxTurns) {
-    if (s.active === s.order.find((f) => fac(s, f).alive)) {
-      for (const f of FACTION_IDS) { r.regions[f]!.push(regionsOf(s, f).length); r.funds[f]!.push(fac(s, f).alive ? books(s, f).net.funds : 0); }
-      r.neutral.push(Object.values(s.regions).filter((x) => !x.owner).length);
-      if (!r.defcon2 && defcon(s) <= 2) r.defcon2 = s.turn;
-      r.winter = Math.max(r.winter, s.winter);
-      r.techs.push(Math.max(...living(s).map((f) => fac(s, f).techs.length)));
-    }
-    const a = performance.now();
-    let n = 0;
-    for (const c of think(s, s.active)) {
-      r.commands[c.type] = (r.commands[c.type] ?? 0) + 1;
-      for (const e of apply(s, c)) tally(r, e);
-      if (s.outcome || ++n > 200) break;
-    }
-    r.thinkMax = Math.max(r.thinkMax, performance.now() - a);
-    if (n > 200) throw new Error(`runaway turn: ${s.active} on turn ${s.turn}`);
-    if (!s.outcome) for (const e of apply(s, { type: 'pass' })) tally(r, e);
+/** Ways a person might play, to see what the game makes of them. `computer` is the same mind the rivals have. */
+const STYLES: Record<string, (g: Game) => Action[]> = {
+  computer: (g) => think(g, g.player),
+  idle: () => [],
+  // Somebody who has read the first page of the manual: launch, shield when it matters, build, learn, tax.
+  plain: (g) => plain(g, 'angriest'),
+  // The same, but always against whoever is weakest.
+  bully: (g) => plain(g, 'weakest'),
+  // Buys peace from everyone first, and fights whoever will not sell it.
+  peace: (g) => {
+    const list = plain(g, 'weakest');
+    const t = rivals(g, g.player).filter((r) => !truceLeft(g, g.player, r)).sort((a, b) => opinionOf(g, a, g.player) - opinionOf(g, b, g.player));
+    const a: Action = { kind: 'diplomacy', target: t[0]!, deal: { type: 'truce', turns: 6, money: nation(g, g.player).money > 40 ? 15 : 0 } };
+    return t.length > 1 && list[0] && !refusePlan(g, g.player, [list[0], a]) ? [list[0], a] : list;
+  },
+};
+function plain(g: Game, whom: 'angriest' | 'weakest'): Action[] {
+  const me = g.player, out: Action[] = [];
+  const now = () => preview(g, me, out);
+  const tryIt = (a: Action | null) => { if (a && out.length < 2 && !out.some((x) => x.kind === a.kind) && !refusePlan(g, me, [...out, a])) out.push(a); };
+  const foes = rivals(g, me).filter((r) => !truceLeft(g, me, r)).sort((a, b) => (whom === 'weakest' ? people(nation(g, a)) - people(nation(g, b)) : opinionOf(g, a, me) - opinionOf(g, b, me)));
+  const best = (l: 'rocket' | 'warhead', f: (i: ItemId) => boolean) => ofLine(l).filter((x) => f(x.id)).at(-1)?.id;
+  const n = nation(g, me);
+  if (n.ready && foes[0]) {
+    const load = payloadsFor(n, n.ready).sort((a, b) => b.kills! - a.kills!)[0];
+    const c = nation(g, foes[0]).cities, big = c.reduce((a, x, i) => (x.pop > c[a]!.pop ? i : a), 0);
+    if (load) tryIt({ kind: 'prepared', step: 'launch', shots: [{ payload: load.id, target: foes[0], city: big }] });
   }
-  r.turn = s.turn;
-  r.kind = s.outcome?.kind ?? 'none';
-  r.winner = s.outcome?.winner ?? living(s).reduce((a, b) => (regionsOf(s, b).length > regionsOf(s, a).length ? b : a));
-  r.ms = performance.now() - t0;
-  return r;
+  const danger = threats(g, me).map((t) => ITEMS[nation(g, t).ready!].stoppedBy).filter((x): x is Shield => !!x && has(n, x) > 0);
+  if (danger.length) tryIt({ kind: 'defence', items: [...new Set(danger)] });
+  if (!n.ready && foes[0]) { const c = carriersIn(n).filter((x) => payloadsFor(n, x.id).length).at(-1); if (c) tryIt({ kind: 'prepared', step: 'prepare', item: c.id }); }
+  const buy: Partial<Record<ItemId, number>> = {};
+  let cash = now().money;
+  for (const id of [best('warhead', (i) => !!n.tech[i]), best('rocket', (i) => !!n.tech[i]), 'am', 'aa'] as ItemId[]) if (!has(n, id) && ITEMS[id].cost <= cash) { buy[id] = 1; cash -= ITEMS[id].cost; }
+  if (Object.keys(buy).length > 1) tryIt({ kind: 'production', buy });
+  const next = [...ofLine('warhead'), ...ofLine('rocket')].filter((x) => canLearn(n, x.id) && x.study <= now().money).sort((a, b) => a.study - b.study)[0];
+  if (n.money < 35) tryIt({ kind: 'resources' });
+  if (next) tryIt({ kind: 'technology', item: next.id });
+  tryIt({ kind: 'resources' });
+  tryIt({ kind: 'media' });
+  return out;
 }
-function tally(r: Result, e: ReturnType<typeof apply>[number]) {
-  if (e.e === 'war') r.wars++;
-  else if (e.e === 'battle') { r.battles++; if (e.report.win) r.wins++; }
-  else if (e.e === 'capture') { if (e.from) r.took[`${e.by}>${e.from}`] = (r.took[`${e.by}>${e.from}`] ?? 0) + 1; }
-  else if (e.e === 'annex') r.annexed++;
-  else if (e.e === 'revolt') r.revolts++;
-  else if (e.e === 'eliminated') r.eliminated++;
-  else if (e.e === 'impact' && !e.intercepted && (e.strike.type === 'nuke' || e.strike.type === 'thermo')) r.nukes++;
-}
+const style = process.argv[4] ?? 'computer';
 
-const workers = Math.min(games, arg('workers', 1));
-const shard = (first: number, n: number) => new Promise<Result[]>((done, fail) => {
-  const p = spawn('npx', ['vite-node', 'tools/sim.ts', '--games', String(n), '--turns', String(turns), '--seed', String(first), '--json'], { stdio: ['ignore', 'pipe', 'inherit'] });
-  let text = '';
-  p.stdout.on('data', (d) => (text += d));
-  p.on('close', (code) => (code ? fail(new Error(`worker exited with ${code}`)) : done(JSON.parse(text))));
-});
-let out: Result[] = [];
-if (workers > 1) {
-  const sizes = Array.from({ length: workers }, (_, i) => Math.floor(games / workers) + (i < games % workers ? 1 : 0));
-  let at = seed0;
-  out = (await Promise.all(sizes.map((n) => { const p = shard(at, n); at += n; return p; }))).flat();
-} else for (let i = 0; i < games; i++) out.push(play(seed0 + i, turns));
-if (process.argv.includes('--json')) console.log(JSON.stringify(out));
-else if (process.argv.includes('--csv')) {
-  // Average regions held, month by month, for charting.
-  console.log('month,power,regions');
-  for (let t = 1; t <= turns; t += 6) for (const f of FACTION_IDS) {
-    const v = out.map((r) => r.regions[f]![t - 1] ?? r.regions[f]!.at(-1) ?? 0);
-    console.log(`${2061 + Math.floor((t - 1) / 12)}-${String(((t - 1) % 12) + 1).padStart(2, '0')},${f},${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}`);
+/** Plays whole games with the computer in every chair, to see how long they last and who wins. */
+const games = Number(process.argv[2] ?? 60);
+// One level at a time, so the three can run side by side: npm run sim -- 60 hard plain
+for (const difficulty of (process.argv[3] ? [process.argv[3]] : ['easy', 'normal', 'hard']) as Difficulty[]) {
+  const turns: number[] = [];
+  let won = 0;
+  let none = 0;
+  let long = 0;
+  const wins: Partial<Record<LeaderId, number>> = {};
+  const seats: Partial<Record<LeaderId, number>> = {};
+  const acts: Record<string, number> = {};
+  const kills: Record<string, number> = {};
+  let first = 0;
+  for (let i = 0; i < games; i++) {
+    const dice = { rng: 77 + i };
+    const ids = LEADER_IDS.map((id) => ({ id, k: rand(dice) })).sort((a, b) => a.k - b.k).map((x) => x.id);
+    let g = newGame({ player: ids[0]!, rivals: ids.slice(1, 5), difficulty, seed: 1000 + i });
+    // Leaders are compared as rivals only. The player's seat is easier or harder than the others by design.
+    for (const id of g.order.slice(1)) seats[id] = (seats[id] ?? 0) + 1;
+    let fell = 0;
+    while (!g.outcome && g.turn < 150) {
+      // Calls: a truce or a present is welcome, a demand is not.
+      while (g.offers.length) g = answer(g, 0, g.offers[0]!.deal.type !== 'demand').game;
+      const plans = { ...thinkAll(g), [g.player]: STYLES[style]!(g) };
+      for (const p of Object.values(plans)) for (const a of p!) { const k = a.kind === 'prepared' ? a.step : a.kind; acts[k] = (acts[k] ?? 0) + 1; }
+      const r = resolve(g, plans);
+      g = r.game;
+      for (const e of r.events) if (e.type === 'strike' || e.type === 'troops' || e.type === 'plague') { const k = e.type === 'strike' ? e.payload : e.type; kills[k] = (kills[k] ?? 0) + e.kills; }
+      if (!fell && living(g).length < 5) { fell = g.turn; first += fell; }
+    }
+    if (!g.outcome) { long++; continue; }
+    turns.push(g.outcome.turn);
+    if (g.outcome.winner === g.player) won++;
+    if (!g.outcome.winner) none++;
+    else if (g.outcome.winner !== g.player) wins[g.outcome.winner] = (wins[g.outcome.winner] ?? 0) + 1;
   }
-}
-else {
-  const avg = (f: (r: Result) => number) => (out.reduce((a, r) => a + f(r), 0) / out.length).toFixed(1);
-  for (const r of out) console.log(`seed ${r.seed}: ${r.kind.padEnd(10)} ${String(r.winner).padEnd(12)} turn ${r.turn}, ${r.eliminated} eliminated, ${r.nukes} nukes, winter ${r.winter.toFixed(0)}, ${r.wars} wars, battles ${r.wins}/${r.battles}, ${r.annexed} annexed, ${r.revolts} revolts, DEFCON 2 on ${r.defcon2 || '-'}, ${r.ms.toFixed(0)} ms (slowest turn ${r.thinkMax.toFixed(0)} ms)`);
-  console.log(`\naverages: length ${avg((r) => r.turn)}, nukes ${avg((r) => r.nukes)}, winter ${avg((r) => r.winter)}, wars ${avg((r) => r.wars)}, battles ${avg((r) => r.battles)}, eliminated ${avg((r) => r.eliminated)}`);
-  const at = [1, 10, 20, 30, 45, 60, 90, 120].filter((t) => t <= turns);
-  console.log(`\nregions held on turn`.padEnd(22) + at.map((t) => String(t).padStart(6)).join(''));
-  const mean = (a: number[][], t: number) => { const v = a.map((x) => x[t - 1] ?? x[x.length - 1] ?? 0); return (v.reduce((p, q) => p + q, 0) / v.length).toFixed(1).padStart(6); };
-  for (const f of FACTION_IDS) console.log(`  ${f.padEnd(18)} ${at.map((t) => mean(out.map((r) => r.regions[f]!), t)).join('')}   wins ${out.filter((r) => r.winner === f && r.kind !== 'none').length}, leads ${out.filter((r) => r.winner === f && r.kind === 'none').length}`);
-  console.log(`  ${'independent'.padEnd(18)} ${at.map((t) => mean(out.map((r) => r.neutral), t)).join('')}`);
-  console.log(`\nregions taken per game (row from column)\n${' '.repeat(14)}${FACTION_IDS.map((f) => f.slice(0, 6).padStart(7)).join('')}`);
-  for (const a of FACTION_IDS) console.log(`  ${a.padEnd(12)}${FACTION_IDS.map((b) => (a === b ? '-' : (out.reduce((n, r) => n + (r.took[`${a}>${b}`] ?? 0), 0) / out.length).toFixed(1)).padStart(7)).join('')}`);
-  console.log(`\nmost technologies known`.padEnd(22) + at.map((t) => mean(out.map((r) => r.techs), t)).join(''));
-  const kinds = out.reduce<Record<string, number>>((a, r) => { a[r.kind] = (a[r.kind] ?? 0) + 1; return a; }, {});
-  console.log(`\nendings: ${Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  console.log(`\ncommands per game: ${Object.entries(out.reduce<Record<string, number>>((a, r) => { for (const [k, v] of Object.entries(r.commands)) a[k] = (a[k] ?? 0) + v; return a; }, {})).map(([k, v]) => `${k} ${(v / out.length).toFixed(0)}`).join(', ')}`);
+  turns.sort((a, b) => a - b);
+  const q = (p: number) => turns[Math.floor(p * (turns.length - 1))];
+  const sum = Object.values(acts).reduce((a, b) => a + b, 0);
+  console.log(`${difficulty}, ${style}: player's seat wins ${((won / games) * 100).toFixed(0)}% | turns ${q(0.1)}/${q(0.5)}/${q(0.9)} | first to fall ${(first / games).toFixed(1)} | nobody left ${none} | too long ${long}`);
+  console.log('  ', Object.entries(acts).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${((n / sum) * 100).toFixed(0)}%`).join('  '));
+  console.log('  ', Object.entries(kills).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${(n / games).toFixed(0)}`).join('  '));
+  console.log('  ', LEADER_IDS.map((id) => `${id} ${(((wins[id] ?? 0) / (seats[id] ?? 1)) * 100).toFixed(0)}%`).join('  '));
 }

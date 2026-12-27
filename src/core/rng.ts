@@ -5,4 +5,3 @@ export const range = (s: Rng, a: number, b: number) => a + rand(s) * (b - a);
 export const int = (s: Rng, a: number, b: number) => Math.floor(range(s, a, b + 1));
 export const chance = (s: Rng, p: number) => rand(s) < p;
 export const pick = <T>(s: Rng, a: readonly T[]): T => a[Math.floor(rand(s) * a.length)]!;
-export function weighted<T>(s: Rng, items: readonly T[], w: (t: T) => number): T | null { const ws = items.map((i) => Math.max(0, w(i))), sum = ws.reduce((a, b) => a + b, 0); if (sum <= 0) return null; let r = rand(s) * sum; for (let i = 0; i < items.length; i++) if ((r -= ws[i]!) <= 0) return items[i]!; return items[items.length - 1]!; }

@@ -1,9 +1,8 @@
 import { MARKS } from '../content/marks';
 import type { ComponentChildren, JSX } from 'preact';
-import { FACTIONS, type FactionId } from '../content/factions';
-import type { Speech } from '../game/store';
+import { LEADERS, type LeaderId } from '../content/leaders';
+import type { Mood } from '../game/store';
 
-export type Mood = Speech['mood'];
 type P = JSX.Element | null;
 
 /** Poster inks for one person: three skin tones, three hair tones, three cloth tones. */
@@ -124,7 +123,7 @@ const neck = (l: Look, w = 23): JSX.Element => (
   </>
 );
 
-const LOOKS: Record<FactionId, Look> = {
+const LOOKS: Record<LeaderId, Look> = {
   // The grin that sold two million mattresses.
   atlantic: {
     skin: ['#f6cfae', '#d99c7b', '#a3644f'], hair: ['#f0dfb6', '#c7a56c', '#8d6c40'], cloth: ['#1d3f86', '#122a5e', '#f4efe2'], lips: '#c8283c', iris: '#3f86c9',
@@ -213,13 +212,13 @@ function Backdrop({ c, id }: { c: string; id: string }) {
 }
 
 let uid = 0;
-export function Portrait({ of, mood = 'calm', bust = false, class: cls = '' }: { of: FactionId; mood?: Mood; bust?: boolean; class?: string }) {
+export function Portrait({ of, mood = 'calm', bust = false, class: cls = '' }: { of: LeaderId; mood?: Mood; bust?: boolean; class?: string }) {
   const l = LOOKS[of];
-  const c = FACTIONS[of].color;
+  const c = LEADERS[of].color;
   const id = `p${(uid = (uid + 1) % 1e6)}`;
   const ear = (x: number, s: number): ComponentChildren => <path d={`M${x} 134C${x + s * 9} 128 ${x + s * 12} 140 ${x + s * 8} 152C${x + s * 6} 160 ${x + s * 1} 160 ${x - s * 2} 156Z`} fill={l.skin[s > 0 ? 2 : 1]} />;
   return (
-    <svg class={`portrait ${cls}`} viewBox={bust ? '34 46 172 172' : '0 0 240 300'} role="img" aria-label={FACTIONS[of].leader} preserveAspectRatio="xMidYMid slice">
+    <svg class={`portrait ${cls}`} viewBox={bust ? '34 46 172 172' : '0 0 240 300'} role="img" aria-label={LEADERS[of].name} preserveAspectRatio="xMidYMid slice">
       <Backdrop c={c} id={id} />
       <g>
         {l.back?.(l)}
@@ -250,4 +249,4 @@ export function Portrait({ of, mood = 'calm', bust = false, class: cls = '' }: {
   );
 }
 
-export const Emblem = ({ of, class: cls = '' }: { of: FactionId; class?: string }) => <svg class={`emblem ${cls}`} viewBox="0 0 48 48" aria-hidden="true"><path d={MARKS[of]} fill="currentColor" fill-rule="evenodd" /></svg>;
+export const Emblem = ({ of, class: cls = '' }: { of: LeaderId; class?: string }) => <svg class={`emblem ${cls}`} viewBox="0 0 48 48" aria-hidden="true"><path d={MARKS[of]} fill="currentColor" fill-rule="evenodd" /></svg>;

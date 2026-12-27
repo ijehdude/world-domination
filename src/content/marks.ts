@@ -1,7 +1,7 @@
-import type { FactionId } from './factions';
+import type { LeaderId } from './leaders';
 
 /** One mark per power, drawn on a 48 grid. */
-export const MARKS: Record<FactionId, string> = {
+export const MARKS: Record<LeaderId, string> = {
   atlantic: 'M24 3l6 13.400 14.600 1.600-10.900 9.900 3 14.400L24 35l-12.700 7.300 3-14.400L3.400 18 18 16.400zM24 14l-2.700 6.100-6.600.7 4.900 4.500-1.300 6.500 5.700-3.300 5.700 3.300-1.300-6.500 4.900-4.500-6.600-.7z',
   concord: 'M24 3a21 21 0 1 0 0 42 21 21 0 0 0 0-42zm0 5a16 16 0 1 1 0 32 16 16 0 0 1 0-32zM24 11l11 7v3H13v-3zM15 23h4v9h-4zm7 0h4v9h-4zm7 0h4v9h-4zM13 34h22v3H13z',
   directorate: 'M24 4l20 36H4zM24 13L11.500 36h25zM24 20c5 0 8.500 4 10 6.500C32.500 29 29 33 24 33s-8.500-4-10-6.500C15.500 24 19 20 24 20zm0 3a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z',

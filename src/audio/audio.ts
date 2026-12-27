@@ -7,7 +7,7 @@ import { bake, room } from './synth';
 
 const RATE = 44100;
 /** Effects that may differ a little each time; anything with a tune in it may not. */
-const LOOSE = new Set<Sfx>(['click', 'tick', 'open', 'close', 'build', 'recruit', 'march', 'battle', 'boom', 'jet', 'naval', 'launch', 'nuke', 'gavel', 'coin']);
+const LOOSE = new Set<Sfx>(['click', 'tick', 'open', 'close', 'build', 'march', 'battle', 'boom', 'jet', 'naval', 'launch', 'nuke', 'coin']);
 const breathe = () => new Promise((r) => setTimeout(r, 4));
 
 /** Everything heard is made here. Browsers only allow sound after the player touches something, so it waits for that. */

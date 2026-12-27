@@ -1,10 +1,12 @@
 # World Domination
 
-Eight powers, one planet, very few adults in the room.
+Five islands. Two actions a turn. One red button.
 
-A turn-based grand strategy game on a living 3D Earth, for the browser. Conquer it, buy it, bribe it, vote yourself in charge of it, or make sure nobody else gets it.
+A turn-based game for the browser about world leaders who should not have been given one. Tax your people, build rockets, buy peace, broadcast nonsense, and be the last nation with anybody left in it.
 
-![A game in progress over Europe](docs/images/play.jpg)
+![A 50 megaton answer to a diplomatic note](docs/images/play.jpg)
+
+It is a tribute to *World Domination 2*, the 2007 Flash game by Youda Games, rebuilt from scratch with new rules, art, sound and writing. It is not made by, or connected with, Youda Games, and contains nothing of theirs. All leaders and nations are invented.
 
 ## Play
 
@@ -13,38 +15,44 @@ npm install
 npm run dev
 ```
 
-Open the address it prints. You need Node 20.19 or newer, and a browser with WebGL 2. It has been tested on the engines behind Safari and Chrome, and has layouts for tablets and phones, upright and sideways.
+Open the address it prints. You need Node 20.19 or newer, and a browser with WebGL 2. There are layouts for desktops, tablets and phones, upright and sideways.
 
 ## The game
 
-- **88 regions and 35 seas** on a real Earth, with terrain, cities at night, weather and borders that follow your armies.
-- **Eight powers**, each with its own leader, strengths, personality and long memory. Rivals play by the same rules as you do.
-- **Five ways to win:** conquest, control of the world's oil and rares, Project OLYMPUS, election as Supreme Chancellor, or being the last one left. Nuclear winter is the way everyone loses.
-- **Orders** are the heart of a turn. Building, recruiting, moving, research and talking cost no Orders. Attacks, air strikes and naval battles each take an Order, and you start with three.
-- **Nothing is hidden.** Battle odds, treaty decisions, income and unrest all show their reasons before you commit.
-- **Six scenarios**, from four years of nervous peace to a war against all seven rivals at once.
-- **Sound with no recordings.** The score and every effect are synthesised as you play, and the orchestra gets more worried as the world does.
+Every nation has an island with five cities. People do not grow back. A city with nobody left in it is gone, and so is a nation with no cities.
 
-An adviser called ARGUS explains the first few turns, and "Show me" takes you to whatever it is talking about. The Codex (press `H`) covers everything else.
+Each turn you choose **two different actions** of nine and press **Confirm**. Your one to four rivals have chosen too, and everything happens at once.
+
+| Action | |
+|---|---|
+| Resources | Collect taxes. More people, more money |
+| Production | Build weapons, batteries, troops and spies |
+| Technology | Learn one new thing |
+| Mass media | Gain propaganda power, which fades |
+| Propaganda | Move people from a rival city into yours. It can backfire |
+| Diplomacy | Offer a truce or a gift, make a demand, spread a rumour |
+| Defence | Raise batteries against rockets or aircraft, for this turn only |
+| Direct attack | Send troops or a spy. They act this turn, and no battery stops them |
+| Prepared attack | Put a rocket, aircraft, submarine or carrier on the ramp, where everyone can see it. Next turn, load it and launch it, or lose it |
+
+The number on each portrait is what that leader thinks of you. It decides whom they aim at, and what they agree to.
+
+The game saves itself every turn, in this browser only, and there are five slots of your own.
 
 ### Controls
 
 | | |
 |---|---|
-| Drag, scroll or pinch | Turn the globe, move closer |
-| Click or tap | Select a region, sea or fleet; a red region opens an attack plan |
-| Hold a finger on a button | What it does, and why it may be refusing |
-| Right-click | Send the selected army there |
-| `Space` | End turn |
-| `Tab` | Next army or fleet with something to do |
-| `1` to `6` | Diplomacy, Research, Economy, Shadow, Arsenal, Council |
-| `F` `L` `H` `M` | Your capital, Chronicle, Codex, mute |
-| `Z` | Undo the last order that has not touched a rival |
-| `Esc` | Cancel, close or pause |
+| `1` to `9` | The nine actions |
+| `Space` or `Enter` | Confirm the turn; hurry it along while it plays |
+| `Esc` | Close what is open; skip to the end of the turn; menu |
+| Drag, or `W` `A` `S` `D` | Move the map |
+| Scroll, pinch, or `+` and `-` | Zoom |
+| `Q` `E`, `0` | Turn the map, see everything |
+| `H` `L` `M` | How to play, the log, sound on or off |
+| Hold a finger on a button | What it does |
 
-Everything can also be done from the keyboard alone: `Enter` steps into the open panel, `Tab` and the arrows move around it, and while you are choosing a target `Tab` goes through the places in reach and `Enter` takes one.
-
-Settings has text size (the layout and the map follow it), reduced motion, emblems on the map for players who cannot rely on colour, battle speed and picture detail. The game saves itself every turn, in this browser only, and there are five slots of your own. Starting another game offers to keep the one in progress.
+Everything can be done from the keyboard alone. Settings has text size, reduced motion, the speed of the show and the detail of the picture.
 
 ## Build and deploy
 
@@ -58,31 +66,26 @@ npm run preview   # serve that build locally
 ## Working on it
 
 ```sh
-npm test                                        # rules, scenarios, drawing resolution
-npm run sim -- --games 24 --turns 60 --workers 4  # AI against AI, for balance
+npm test                          # rules, whole games, saves, wording
+npm run sim -- 80 normal plain    # 80 games on Normal, with a simple player in the player's seat
 ```
 
 | | |
 |---|---|
-| `src/core` | The rules. Pure, deterministic, plain JSON state |
-| `src/ai` | Rivals: reads the state, returns commands |
-| `src/content` | Powers, regions, units, technologies, events, scenarios |
-| `src/render` | The Earth, units, effects and camera |
-| `src/ui` | The interface |
-| `src/audio` | The synthesiser, score and effects |
-| `src/game` | Turn flow, staging, saves, settings, adviser |
-| `tools/earth` | How the map data was made (not needed to play) |
+| `src/core` | The rules and the rivals' heads. Pure, deterministic, plain JSON state |
+| `src/content` | Leaders, weapons, icons |
+| `src/render` | Islands, sea, weapons, explosions and camera |
+| `src/ui` | The command centre |
+| `src/audio` | The synthesiser, score and effects. There are no recordings |
+| `src/game` | Turn flow, the show, saves, settings |
 
 [docs/DESIGN.md](docs/DESIGN.md) explains the design.
 
 ## Credits
 
-- Land imagery and city lights: NASA Blue Marble and Black Marble.
-- Borders, coasts and places: Natural Earth.
-- Terrain: the Terrain Tiles open dataset on AWS.
-- Fonts, under the SIL Open Font License: Barlow, Barlow Condensed, League Gothic, Newsreader.
+- Fonts, under the SIL Open Font License: Barlow, Barlow Condensed, Saira Stencil One, Share Tech Mono.
 - Built with Three.js, Preact and Vite.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Every leader and power is invented. Any resemblance to actual politicians, living or voted out, is satire.
+MIT, see [LICENSE](LICENSE). Any resemblance to actual politicians, living or voted out, is satire.

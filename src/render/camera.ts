@@ -1,54 +1,122 @@
 import * as THREE from 'three';
-import { D2R, dirOf, ease, frameAt, latLonOf, slerpDir, wrapLon, type LatLon } from './geo';
 
-export interface Shot { at: LatLon; dist: number; heading?: number; tilt?: number }
-const MIN = 0.17, MAX = 3.4;
+export interface Shot { x: number; z: number; dist: number; yaw?: number; pitch?: number; y?: number }
+const HOME_PITCH = 0.94;
+const ease = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
-/** Orbits a point on the surface. Looks straight down from orbit, and leans towards the horizon as it descends. */
-export class CameraRig {
-  readonly cam = new THREE.PerspectiveCamera(36, 1, 0.01, 40);
-  lat = 24; lon = 10; dist = 2.6; heading = 0; tiltBias = 0; tLat = 24; tLon = 10; tDist = 2.6; tHeading = 0; offsetX = 0; offsetY = 0; private tOffsetX = 0; private tOffsetY = 0;
-  private flight: { from: THREE.Vector3; to: THREE.Vector3; d0: number; d1: number; h0: number; h1: number; b0: number; b1: number; t: number; dur: number; hop: number; done: () => void } | null = null;
-  private shakeAmt = 0; private time = 0; idleSpin = 0; vel = new THREE.Vector2(); reduceMotion = false;
-  get flying() { return this.flight !== null; }
-  tiltFor(d: number) { const k = THREE.MathUtils.clamp((1.55 - d) / 1.35, 0, 1); return (k * k * (3 - 2 * k) * 52 + this.tiltBias) * D2R; }
-  /** Shift the point of interest when panels cover part of the screen (fractions of width and height). */
-  setOffset(x: number, y = 0) { this.tOffsetX = x; this.tOffsetY = y; }
-  /** Told when the camera has cut to somewhere else instead of flying there. */
+/** Looks down on the islands from the south. The player can slide, turn and zoom it; the director can fly it. */
+export class Rig {
+  readonly cam = new THREE.PerspectiveCamera(25, 1, 1, 900);
+  at: Required<Shot> = { x: 0, z: 0, y: 2, dist: 230, yaw: 0, pitch: HOME_PITCH };
+  private to: Required<Shot> = { ...this.at };
+  private flight: { from: Required<Shot>; to: Required<Shot>; t: number; sec: number; hop: number; done: () => void } | null = null;
+  private shaking = 0;
+  private time = 0;
+  /** Degrees a second of idle turning, for the title. */
+  spin = 0;
+  still = false;
+  /** How much of the world has to fit, set by the number of nations. */
+  extent = { x: 78, z: 74 };
   onCut: (() => void) | null = null;
-  flyTo(s: Shot, seconds = 1.5): Promise<void> {
-    this.flight?.done(); const from = dirOf(this.lat, this.lon), to = dirOf(s.at[0], s.at[1]), ang = from.angleTo(to), d1 = THREE.MathUtils.clamp(s.dist, MIN, MAX);
-    if (this.reduceMotion && seconds > 0.01) { seconds = 0; if (ang > 0.2 || Math.abs(Math.log(d1 / this.dist)) > 0.4) this.onCut?.(); }
-    if (seconds <= 0.01) { this.lat = this.tLat = s.at[0]; this.lon = this.tLon = s.at[1]; this.dist = this.tDist = d1; this.heading = this.tHeading = s.heading ?? 0; this.tiltBias = s.tilt ?? 0; this.flight = null; return Promise.resolve(); }
-    return new Promise((res) => { this.flight = { from, to, d0: this.dist, d1, h0: this.heading, h1: s.heading ?? 0, b0: this.tiltBias, b1: s.tilt ?? 0, t: 0, dur: seconds * (0.72 + 0.28 * Math.min(1, ang)), hop: Math.min(1.1, ang * 0.55) * Math.max(0, 1 - Math.max(this.dist, d1) / 2.6), done: () => { this.flight = null; res(); } }; this.vel.set(0, 0); });
+  /** Fractions of the picture hidden behind panels, eased so that nothing jumps. */
+  private cover = { l: 0, r: 0, t: 0, b: 0 };
+  private toCover = { l: 0, r: 0, t: 0, b: 0 };
+  /** Make room for something over the map, and stay at the overview if that is where the camera was. */
+  setCover(c: Partial<{ l: number; r: number; t: number; b: number }>) {
+    const n = { l: 0, r: 0, t: 0, b: 0, ...c };
+    if (Object.keys(n).every((k) => Math.abs(n[k as 'l'] - this.toCover[k as 'l']) < 0.004)) return;
+    const over = this.atHome;
+    this.toCover = n;
+    this.known = null;
+    if (over) void this.goHome(0.6);
   }
-  stop() { const f = this.flight; if (f) { this.tLat = this.lat; this.tLon = this.lon; this.tDist = this.dist; this.tHeading = this.heading; f.done(); } }
-  shake(a: number) { if (!this.reduceMotion) this.shakeAmt = Math.min(1.6, this.shakeAmt + a); }
-  drag(dx: number, dy: number, viewH: number) {
-    this.stop(); const k = ((this.dist * 2 * Math.tan((this.cam.fov * D2R) / 2)) / viewH) * THREE.MathUtils.RAD2DEG, c = Math.cos(this.heading), s = Math.sin(this.heading), t = Math.cos(this.tiltFor(this.dist)), ddy = dy / Math.max(0.55, t), x = dx * c - ddy * s, y = dx * s + ddy * c;
-    const la = y * k, lo = (-x * k) / Math.max(0.25, Math.cos(this.tLat * D2R)); this.tLat = THREE.MathUtils.clamp(this.tLat + la, -80, 82); this.tLon += lo; this.vel.set(la, lo);
-  }
-  zoom(f: number, under: LatLon | null) {
-    this.stop(); const d0 = this.tDist; this.tDist = THREE.MathUtils.clamp(d0 * f, MIN, MAX); const k = 1 - this.tDist / d0;
-    if (under && k > 0 && d0 < 2.9) { this.tLat = THREE.MathUtils.clamp(this.tLat + (under[0] - this.tLat) * k * 0.92, -80, 82); this.tLon += wrapLon(under[1] - this.tLon) * k * 0.92; }
-  }
-  rotate(r: number) { this.stop(); this.tHeading += r; }
-  update(dt: number, aspect: number) {
-    this.time += dt; const f = this.flight;
-    if (f) { f.t += dt; const k = Math.min(1, f.t / f.dur), e = ease.inOut(k), p = slerpDir(f.from, f.to, e); [this.lat, this.lon] = latLonOf(p); this.dist = Math.exp(Math.log(f.d0) + (Math.log(f.d1) - Math.log(f.d0)) * e) * (1 + Math.sin(k * Math.PI) * f.hop); this.heading = f.h0 + (f.h1 - f.h0) * e; this.tiltBias = f.b0 + (f.b1 - f.b0) * e; this.tLat = this.lat; this.tLon = this.lon; this.tDist = this.dist; this.tHeading = this.heading; if (k >= 1) f.done(); }
-    else {
-      if (this.idleSpin) this.tLon += this.idleSpin * dt; if (this.vel.lengthSq() > 1e-7 && !this.dragging) { this.tLat = THREE.MathUtils.clamp(this.tLat + this.vel.x * dt * 38, -80, 82); this.tLon += this.vel.y * dt * 38; this.vel.multiplyScalar(Math.exp(-dt * 6.5)); }
-      const s = 1 - Math.exp(-dt * 13), z = 1 - Math.exp(-dt * 8.5); this.lat += (this.tLat - this.lat) * s; this.lon += (this.tLon - this.lon) * s; this.dist += (this.tDist - this.dist) * z; this.heading += (this.tHeading - this.heading) * s;
-      if (Math.abs(this.lon) > 720) { const w = wrapLon(this.lon) - this.lon; this.lon += w; this.tLon += w; }
+  get atHome() { const h = this.home(), f = this.flight?.to ?? this.to; return Math.abs(f.dist - h.dist) < 2 && Math.hypot(f.x - h.x, f.z - h.z) < 2; }
+  constructor() { this.cam.updateProjectionMatrix(); }
+  get flying() { return this.flight !== null; }
+  /** Points that have to be in the picture when everything is shown. */
+  fit: [number, number, number][] = [[-70, 0, -70], [70, 0, 70]];
+  private known: { key: string; shot: Required<Shot> } | null = null;
+  /** As close as the camera can be while every nation is in view. */
+  home(): Required<Shot> {
+    const key = `${this.cam.aspect.toFixed(3)}:${this.fit.length}:${this.fit[0]?.join()}`;
+    if (this.known?.key === key) return { ...this.known.shot };
+    const C = this.toCover, high = 1 - C.t - C.b, t = Math.tan((this.cam.fov * Math.PI) / 360) * high, aspect = (this.cam.aspect * (1 - C.l - C.r)) / high, s = Math.sin(HOME_PITCH), c = Math.cos(HOME_PITCH);
+    const shot: Required<Shot> = { x: 0, y: 2, z: 0, dist: 200, yaw: 0, pitch: HOME_PITCH };
+    let lo = 60, hi = 900;
+    for (let i = 0; i < 26; i++) {
+      const d = (lo + hi) / 2;
+      // Slide the view up or down until the near and far edges are equally close to the frame, then see whether the width fits.
+      let z = 0, wide = 0, tall = 0;
+      for (let k = 0; k < 6; k++) {
+        let top = -9, low = 9;
+        wide = 0;
+        for (const [px, py, pz] of this.fit) { const y = py - 2, dz = pz - z, depth = d - y * s - dz * c, v = (y * c - dz * s) / (depth * t); top = Math.max(top, v); low = Math.min(low, v); wide = Math.max(wide, Math.abs(px) / (depth * t * aspect)); }
+        tall = (top - low) / 2;
+        z -= ((top + low) / 2) * d * t / s * 0.9;
+      }
+      if (wide > 0.965 || tall > 0.955) lo = d; else { hi = d; shot.dist = d; shot.z = z; }
     }
-    const o = 1 - Math.exp(-dt * 5); this.offsetX += (this.tOffsetX - this.offsetX) * o; this.offsetY += (this.tOffsetY - this.offsetY) * o; this.apply(aspect); if (this.shakeAmt > 0.002) { const a = this.shakeAmt * this.shakeAmt * 0.012 * Math.min(1.4, this.dist + 0.25), t = this.time * 31; this.cam.position.x += Math.sin(t * 1.13) * a; this.cam.position.y += Math.sin(t * 0.97 + 2) * a; this.cam.rotateZ(Math.sin(t * 0.71) * a * 0.9); this.shakeAmt *= Math.exp(-dt * 2.6); }
+    this.known = { key, shot };
+    return { ...shot };
   }
-  dragging = false;
-  private apply(aspect: number) {
-    const c = this.cam, up = dirOf(this.lat, this.lon), { east, north } = frameAt(up), fwd = north.clone().multiplyScalar(Math.cos(this.heading)).addScaledVector(east, Math.sin(this.heading)), a = this.tiltFor(this.dist);
-    c.aspect = aspect; c.fov = aspect < 0.8 ? 52 : aspect < 1.2 ? 43 : 36; c.near = Math.max(0.004, this.dist * 0.06); c.far = this.dist + 8; const look = up.clone(); c.position.copy(up).addScaledVector(up, this.dist * Math.cos(a)).addScaledVector(fwd, -this.dist * Math.sin(a)); c.up.copy(a < 0.02 ? fwd : up.clone().multiplyScalar(Math.sin(a)).addScaledVector(fwd, Math.cos(a))); c.lookAt(look);
-    if (Math.abs(this.offsetX) + Math.abs(this.offsetY) > 0.001) c.setViewOffset(1000 * aspect, 1000, this.offsetX * 1000 * aspect, this.offsetY * 1000, 1000 * aspect, 1000); else if (c.view) c.clearViewOffset(); c.updateProjectionMatrix(); c.updateMatrixWorld();
+  fly(s: Shot, sec = 1.4): Promise<void> {
+    this.flight?.done();
+    const to: Required<Shot> = { ...this.at, yaw: 0, pitch: HOME_PITCH, y: 2, ...s };
+    const far = Math.hypot(to.x - this.at.x, to.z - this.at.z);
+    if (this.still) { if (far > 12 || Math.abs(Math.log(to.dist / this.at.dist)) > 0.3) this.onCut?.(); sec = 0; }
+    if (sec <= 0.01) { this.at = { ...to }; this.to = { ...to }; this.flight = null; return Promise.resolve(); }
+    return new Promise((res) => { this.flight = { from: { ...this.at }, to, t: 0, sec, hop: Math.min(0.35, far / 260), done: res }; });
   }
-  /** Surface point under a normalised device coordinate, or null when pointing at space. */
-  pick(x: number, y: number): THREE.Vector3 | null { const o = this.cam.position, d = new THREE.Vector3(x, y, 0.5).unproject(this.cam).sub(o).normalize(), b = o.dot(d), q = b * b - (o.lengthSq() - 1.0); if (q < 0) return null; const t = -b - Math.sqrt(q); return t < 0 ? null : o.clone().addScaledVector(d, t).normalize(); }
+  goHome(sec = 1.4) { return this.fly(this.home(), sec); }
+  shake(a: number) { if (!this.still) this.shaking = Math.min(2.6, this.shaking + a); }
+  private take() { const f = this.flight; if (f) { this.flight = null; this.to = { ...this.at }; f.done(); } }
+  drag(dx: number, dy: number, h: number) {
+    this.take();
+    const k = (this.at.dist * 2 * Math.tan((this.cam.fov * Math.PI) / 360)) / h;
+    const c = Math.cos(this.at.yaw), s = Math.sin(this.at.yaw), x = -dx * k, z = (-dy * k) / Math.sin(this.at.pitch);
+    this.to.x = THREE.MathUtils.clamp(this.to.x + x * c + z * s, -this.extent.x, this.extent.x);
+    this.to.z = THREE.MathUtils.clamp(this.to.z - x * s + z * c, -this.extent.z, this.extent.z);
+  }
+  zoom(f: number, under: THREE.Vector3 | null) {
+    this.take();
+    const d0 = this.to.dist, max = this.home().dist * 1.06;
+    this.to.dist = THREE.MathUtils.clamp(d0 * f, 34, max);
+    const k = 1 - this.to.dist / d0;
+    if (under && k > 0) { this.to.x += (under.x - this.to.x) * k; this.to.z += (under.z - this.to.z) * k; }
+    if (k < 0) { const back = THREE.MathUtils.clamp((this.to.dist - 60) / Math.max(1, max - 60), 0, 1) * 0.35; this.to.x *= 1 - back; this.to.z += (this.home().z - this.to.z) * back; }
+  }
+  turn(r: number) { this.take(); this.to.yaw = THREE.MathUtils.clamp(this.to.yaw + r, -0.9, 0.9); }
+  update(dt: number, aspect: number) {
+    this.time += dt;
+    if (Math.abs(aspect - this.cam.aspect) > 0.001) { const over = this.atHome; this.cam.aspect = aspect; this.cam.updateProjectionMatrix(); if (over) { if (this.flight) this.flight.to = this.home(); else { this.to = this.home(); this.at = { ...this.to }; } } }
+    const f = this.flight;
+    if (f) {
+      f.t += dt;
+      const k = Math.min(1, f.t / f.sec), e = ease(k);
+      this.at = { x: lerp(f.from.x, f.to.x, e), y: lerp(f.from.y, f.to.y, e), z: lerp(f.from.z, f.to.z, e), dist: Math.exp(lerp(Math.log(f.from.dist), Math.log(f.to.dist), e)) * (1 + Math.sin(e * Math.PI) * f.hop), yaw: lerp(f.from.yaw, f.to.yaw, e), pitch: lerp(f.from.pitch, f.to.pitch, e) };
+      if (k >= 1) { this.flight = null; this.to = { ...f.to }; f.done(); }
+    } else {
+      if (this.spin) this.to.yaw = this.at.yaw += (this.spin * Math.PI * dt) / 180;
+      const s = 1 - Math.exp(-dt * 11);
+      for (const k of ['x', 'y', 'z', 'dist', 'yaw', 'pitch'] as const) this.at[k] += (this.to[k] - this.at[k]) * s;
+    }
+    const { x, y, z, dist, yaw, pitch } = this.at, flat = Math.cos(pitch) * dist;
+    this.cam.position.set(x + Math.sin(yaw) * flat, y + Math.sin(pitch) * dist, z + Math.cos(yaw) * flat);
+    this.cam.near = Math.max(1, dist * 0.08);
+    this.cam.far = dist * 3 + 700;
+    this.cam.lookAt(x, y, z);
+    if (this.shaking > 0.004) {
+      const a = this.shaking * dist * 0.0032, t = this.time * 34;
+      this.cam.position.x += Math.sin(t * 1.1) * a;
+      this.cam.position.y += Math.sin(t * 1.7 + 1) * a;
+      this.cam.rotation.z += Math.sin(t * 0.9) * a * 0.004;
+      this.shaking *= Math.exp(-dt * 3.4);
+    }
+    const e = this.still ? 1 : 1 - Math.exp(-dt * 7);
+    for (const k of ['l', 'r', 't', 'b'] as const) this.cover[k] += (this.toCover[k] - this.cover[k]) * e;
+    const ox = (this.cover.r - this.cover.l) / 2, oy = (this.cover.b - this.cover.t) / 2, W = 1000 * this.cam.aspect;
+    if (Math.abs(ox) + Math.abs(oy) > 0.0005) this.cam.setViewOffset(W, 1000, ox * W, oy * 1000, W, 1000); else if (this.cam.view?.enabled) this.cam.clearViewOffset(); else this.cam.updateProjectionMatrix();
+    this.cam.updateMatrixWorld();
+  }
 }

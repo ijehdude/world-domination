@@ -1,63 +1,44 @@
-import { signal } from '@preact/signals';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { FACTION_IDS, FACTIONS, type FactionId } from '../content/factions';
-import { SCENARIOS } from '../content/scenarios';
-import type { StoryEvent } from '../content/events';
-import { DEFAULT_OPTIONS } from '../core/setup';
-import { DIFFICULTY } from '../core/rules';
-import type { Difficulty } from '../core/types';
-import { begin, resume, sfx, stage } from '../game/controller';
-import { dateText, listSaves } from '../game/saves';
-import { media, PHONE } from '../game/settings';
-import { panel, progress, screen } from '../game/store';
-import { Btn, Choice, cx, Icon, Switch } from './kit';
-import { Art } from './illustrations';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { LEADER_IDS, LEADERS, type LeaderId } from '../content/leaders';
+import { nation } from '../core/rules';
+import type { Difficulty, Game } from '../core/types';
+import { begin, quit, resume, sfx } from '../game/controller';
+import { listSaves } from '../game/saves';
+import { game, panel, progress, screen } from '../game/store';
+import { people1, surname } from '../game/words';
+import { Btn, Choice, colorOf, cx, Icon, turns } from './kit';
 import { Emblem, Portrait } from './portraits';
-
-const seedNow = () => (Math.random() * 2 ** 31) | 0;
-export const GOALS = [{ value: 0.35, label: 'Short', regions: 31 }, { value: 0.45, label: 'Standard', regions: 40 }, { value: 0.6, label: 'Epic', regions: 53 }];
 
 export function Loading() {
   const p = progress.value;
-  const [stuck, setStuck] = useState(false);
-  // Every byte that arrives counts as progress, so a long silence means that nothing is coming.
-  useEffect(() => { setStuck(false); const t = setTimeout(() => setStuck(true), 15000); return () => clearTimeout(t); }, [p]);
   return (
     <div class="loading" role="status">
-      <h1>World<br />Domination</h1>
+      <Logo />
       <div class="bar"><i style={{ width: `${Math.round(p.f * 100)}%` }} /></div>
-      <p>{stuck ? 'Nothing has arrived for a while. The connection may have dropped.' : p.label}</p>
-      {stuck && <Btn big kind="gold" sound={null} onClick={() => location.reload()}>Try again</Btn>}
+      <p>{p.label}</p>
     </div>
   );
 }
+const Logo = () => <h1 class="logo"><span>World</span><span>Domination</span></h1>;
 
-// ---- title -------------------------------------------------------------------------------------------
-const TAGS = [
-  'Eight powers, one planet, very few adults in the room.',
-  'The geese have been cleared of all charges.',
-  'Peace talks resume Tuesday, weather and missiles permitting.',
-  'Somewhere, a red telephone is on hold.',
-  'Your enemies have been told you are \u201Cin a meeting.\u201D',
-];
+// ---- title -------------------------------------------------------------------------------------------------
+const TAGS = ['Five islands. One of them is yours, for now.', 'Peace talks resume Tuesday, weather and missiles permitting.', 'Somewhere, a red telephone is on hold.', 'Two actions a turn. Plenty of ways to regret both.'];
 export function Title() {
-  const saves = listSaves().filter((x) => !x.over).sort((a, b) => b.at - a.at);
-  const last = saves[0];
+  const last = listSaves().find((x) => !x.over && x.slot === 'auto') ?? listSaves().filter((x) => !x.over).sort((a, b) => b.at - a.at)[0];
   const tag = useMemo(() => TAGS[Math.floor(Math.random() * TAGS.length)]!, []);
   const item = (label: string, act: () => void, note?: string, first = false) => (
-    <li><button type="button" class={first ? 'first' : ''} onPointerEnter={() => sfx('tick', { gain: 0.4 })} onClick={() => { sfx('confirm'); act(); }}><b>{label}</b>{note && <small>{note}</small>}</button></li>
+    <li><button type="button" class={cx('plate', first && 'first')} onPointerEnter={(e) => { if (e.pointerType === 'mouse') sfx('tick', { gain: 0.4 }); }} onClick={() => { sfx('confirm'); act(); }}><i class="lamp" /><b>{label}</b>{note && <small>{note}</small>}</button></li>
   );
   return (
     <main class="title">
-      <h1>World<br />Domination</h1>
+      <Logo />
       <p class="tag-line">{tag}</p>
-      <nav>
+      <nav aria-label="Main menu">
         <ul>
-          {last && item('Continue', () => resume(last.slot), `${FACTIONS[last.faction].short}, ${dateText(last.turn)}`, true)}
-          {item('New game', () => { screen.value = 'select'; }, undefined, !last)}
-          {item('Scenarios', () => { screen.value = 'scenarios'; })}
-          {saves.length > 1 && item('Load game', () => { panel.value = { id: 'saves' }; })}
-          {item('How to play', () => { panel.value = { id: 'codex' }; })}
+          {last && item('Continue', () => resume(last.slot), `${surname(last.leader)}, turn ${last.turn}`, true)}
+          {item('New game', () => { screen.value = 'setup'; }, undefined, !last)}
+          {listSaves().length > 0 && item('Load game', () => { panel.value = { id: 'saves' }; })}
+          {item('How to play', () => { panel.value = { id: 'help' }; })}
           {item('Settings', () => { panel.value = { id: 'settings' }; })}
         </ul>
       </nav>
@@ -65,90 +46,109 @@ export function Title() {
   );
 }
 
-// ---- choosing a side ------------------------------------------------------------------------------------
-const chosen = signal<FactionId>('atlantic');
-const level = signal<Difficulty>('officer');
-const CHALLENGE = ['', 'Forgiving', 'Demanding', 'Punishing'];
-
-/** Point the camera at a power's homeland and dim everyone else's. */
-function useHome(f: FactionId | null) {
-  useEffect(() => {
-    const v = stage.view;
-    if (!v) return;
-    v.showHomes(f);
-    if (f) void v.rig.flyTo({ at: v.latLon(FACTIONS[f].capital), dist: media(PHONE).matches ? 2.2 : 1.55 }, 1.5);
-  }, [f]);
-}
-export function Strip({ value, only, onChange }: { value: FactionId; only?: FactionId[]; onChange: (f: FactionId) => void }) {
-  const list = only ?? FACTION_IDS;
-  const ref = useRef<HTMLDivElement>(null);
-  const step = (d: number) => { sfx('tick'); onChange(list[(list.indexOf(value) + d + list.length) % list.length]!); requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>('.on')?.focus()); };
+// ---- choosing sides ----------------------------------------------------------------------------------------------
+const LEVEL_TEXT: Record<Difficulty, string> = { easy: 'You start well ahead. Rivals miss chances and seldom pick on you.', normal: 'You start a little ahead. Rivals know what they are doing.', hard: 'Rivals start ahead, plan well and hold grudges.' };
+const shuffled = (a: LeaderId[]) => a.map((x) => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
+export function Setup() {
+  const [me, setMe] = useState<LeaderId>('atlantic');
+  const [foes, setFoes] = useState<LeaderId[]>(() => shuffled(LEADER_IDS.filter((x) => x !== 'atlantic')).slice(0, 4));
+  const [level, setLevel] = useState<Difficulty>('normal');
+  const L = LEADERS[me];
+  const choose = (id: LeaderId) => {
+    sfx('click');
+    // The leader who was a rival makes room for the one you leave behind.
+    setFoes(foes.map((x) => (x === id ? me : x)));
+    setMe(id);
+  };
+  const flip = (id: LeaderId) => {
+    if (foes.includes(id)) { if (foes.length < 2) { sfx('deny'); return; } sfx('close'); setFoes(foes.filter((x) => x !== id)); } else { if (foes.length > 3) { sfx('deny'); return; } sfx('click'); setFoes([...foes, id]); }
+  };
   return (
-    <div class="strip" role="radiogroup" aria-label="Powers" ref={ref} onKeyDown={(e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); step(d); } }}>
-      {list.map((f) => <button type="button" key={f} role="radio" aria-checked={f === value} aria-label={FACTIONS[f].name} tabIndex={f === value ? 0 : -1} class={f === value ? 'on' : ''} style={{ '--c': FACTIONS[f].color }} onClick={() => { sfx('tick'); onChange(f); }}><Portrait of={f} bust /><span>{FACTIONS[f].short}</span></button>)}
-    </div>
-  );
-}
-export function Select() {
-  const f = chosen.value;
-  const F = FACTIONS[f];
-  const [goal, setGoal] = useState(DEFAULT_OPTIONS.conquest);
-  const [events, setEvents] = useState(true);
-  const [nukes, setNukes] = useState(true);
-  useHome(f);
-  return (
-    <main class="select" style={{ '--c': F.color }}>
-      <header><Btn kind="ghost" icon="back" sound="close" onClick={() => { screen.value = 'title'; }}>Back</Btn></header>
-      <section class="poster" key={f}>
-        <Portrait of={f} />
-        <div><i><Emblem of={f} /></i><h1>{F.name}</h1></div>
+    <main class="setup">
+      <header><button type="button" class="knob" aria-label="Back" onClick={() => { sfx('close'); screen.value = 'title'; }}><Icon name="back" /></button><h1>Choose your leader</h1></header>
+      <div class="cast plate" role="radiogroup" aria-label="Your leader">
+        {LEADER_IDS.map((id) => <button type="button" key={id} role="radio" aria-checked={id === me} class={id === me ? 'on' : ''} style={{ '--c': colorOf(id) }} onClick={() => choose(id)}><span class="crt"><Portrait of={id} bust mood={id === me ? 'pleased' : 'calm'} /></span><b>{surname(id)}</b></button>)}
+      </div>
+      <section class="profile plate" style={{ '--c': L.color }}>
+        <div class="crt big"><Portrait of={me} mood="calm" /></div>
+        <div class="words">
+          <small class="nation"><span class="badge"><Emblem of={me} /></span>{L.nation}</small>
+          <h2>{L.title} {L.name}</h2>
+          <q>{L.motto}</q>
+          <p>{L.bio}</p>
+          <dl><dt>Known for</dt><dd>{L.way}</dd><dt>Cities</dt><dd>{L.cities.join(', ')}</dd></dl>
+        </div>
       </section>
-      <section class="about" key={`${f}-about`}>
-        <h2>{F.leader}</h2>
-        <p class="rank">{F.title}</p>
-        <blockquote>{F.motto}</blockquote>
-        <p>{F.bio}</p>
-        <ul class="traits">{F.traits.map((t) => <li key={t.name}><b>{t.name}</b><span>{t.text}</span></li>)}</ul>
-        <p class="style"><span>{F.style}</span><span class="pips" aria-label={`Challenge: ${CHALLENGE[F.difficulty]}`}>{CHALLENGE[F.difficulty]}{[1, 2, 3].map((n) => <i key={n} class={n <= F.difficulty ? 'on' : ''} />)}</span></p>
+      <section class="terms plate">
+        <h3>Rivals <small>{foes.length} of 4</small></h3>
+        <div class="foes" role="group" aria-label="Rivals">
+          {LEADER_IDS.filter((x) => x !== me).map((id) => <button type="button" key={id} aria-pressed={foes.includes(id)} class={foes.includes(id) ? 'on' : ''} style={{ '--c': colorOf(id) }} onClick={() => flip(id)}><span class="crt"><Portrait of={id} bust mood={foes.includes(id) ? 'angry' : 'calm'} /></span><b>{surname(id)}</b></button>)}
+        </div>
+        <h3>Difficulty</h3>
+        <Choice<Difficulty> label="Difficulty" value={level} onChange={setLevel} options={[{ value: 'easy', label: 'Easy' }, { value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard' }]} />
+        <p class="hint">{LEVEL_TEXT[level]}</p>
+        <button type="button" class="confirm ready" onClick={() => { sfx('confirm'); begin({ player: me, rivals: foes, difficulty: level }); }}><span>Start</span><small>{foes.length === 1 ? 'one rival' : `${foes.length} rivals`}</small></button>
       </section>
-      <section class="rules">
-        <div class="row"><h3>Difficulty</h3><Choice label="Difficulty" value={level.value} onChange={(v) => { level.value = v; }} options={(Object.keys(DIFFICULTY) as Difficulty[]).map((d) => ({ value: d, label: DIFFICULTY[d].name }))} /><p>{DIFFICULTY[level.value].blurb}</p></div>
-        <div class="row"><h3>Length</h3><Choice label="Length" value={goal} onChange={setGoal} options={GOALS.map((g) => ({ value: g.value, label: g.label }))} /><p>Conquest needs {GOALS.find((g) => g.value === goal)?.regions} of 88 regions.</p></div>
-        <div class="row two"><label><Switch label="Story events" on={events} onChange={setEvents} />Story events</label><label><Switch label="Weapons of mass destruction" on={nukes} onChange={setNukes} />Nuclear and biological weapons</label></div>
-        <Btn big kind="gold" sound="confirm" onClick={() => begin({ player: f, difficulty: level.value, seed: seedNow(), options: { conquest: goal, events, nukes } })}>Take office</Btn>
-      </section>
-      <Strip value={f} onChange={(x) => { chosen.value = x; }} />
     </main>
   );
 }
 
-// ---- scenarios --------------------------------------------------------------------------------------------
-const PICTURE: Record<string, StoryEvent['art']> = { long_peace: 'letter', powder_keg: 'crowd', last_winter: 'snow', cold_war: 'phone', takeover: 'money', one_against_all: 'radar' };
-export function Scenarios() {
-  const [id, setId] = useState(SCENARIOS[0]!.id);
-  const sc = SCENARIOS.find((x) => x.id === id)!;
-  const [side, setSide] = useState<FactionId>(sc.sides[0]!);
-  const me = sc.sides.includes(side) ? side : sc.sides[0]!;
-  useEffect(() => { const v = stage.view; if (v) { v.showHomes(me); void v.rig.flyTo({ at: sc.at, dist: 2.1 }, 1.6); } }, [id, me]);
+// ---- the end -----------------------------------------------------------------------------------------------------------
+/** Everybody's population, turn by turn. The winner and the player are strong and named; the readout names the rest. */
+function Rise({ g }: { g: Game }) {
+  const n = g.history.length;
+  const [at, setAt] = useState(n - 1);
+  const X0 = 34, X1 = 440, Y0 = 170, Y1 = 12;
+  const data = g.order.map((id) => ({ id, v: g.history.map((h) => h[id] ?? 0) }));
+  const max = Math.max(10, ...data.flatMap((d) => d.v));
+  const step = [10, 20, 25, 50, 100, 200].find((s) => max / s <= 5) ?? 200;
+  const top = Math.ceil(max / step) * step;
+  const x = (i: number) => (n < 2 ? X0 : X0 + (i / (n - 1)) * (X1 - X0));
+  const y = (v: number) => Y0 - (v / top) * (Y0 - Y1);
+  const strong = new Set([g.player, g.outcome?.winner].filter(Boolean) as LeaderId[]);
+  const ends = data.filter((d) => strong.has(d.id)).map((d) => ({ id: d.id, y: y(d.v[n - 1]!) })).sort((a, b) => a.y - b.y);
+  if (ends.length > 1 && ends[1]!.y - ends[0]!.y < 15) ends[0]!.y = ends[1]!.y - 15;
+  const seek = (e: PointerEvent) => { const r = (e.currentTarget as SVGElement).getBoundingClientRect(); setAt(Math.max(0, Math.min(n - 1, Math.round((((e.clientX - r.left) / r.width) * 520 - X0) / (X1 - X0) * (n - 1))))); };
+  const rows = [...data].sort((a, b) => b.v[at]! - a.v[at]!);
   return (
-    <main class="scenarios">
-      <header><Btn kind="ghost" icon="back" sound="close" onClick={() => { screen.value = 'title'; }}>Back</Btn><h1>Scenarios</h1></header>
-      <ul class="cases" role="radiogroup" aria-label="Scenarios">
-        {SCENARIOS.map((x) => <li key={x.id}><button type="button" role="radio" aria-checked={x.id === id} class={cx(x.id === id && 'on')} onClick={() => { sfx('tick'); setId(x.id); }}><Art name={PICTURE[x.id]!} /><span><b>{x.name}</b><small>{x.hook}</small></span></button></li>)}
-      </ul>
-      <section class="briefing" key={id}>
-        <Art name={PICTURE[id]!} />
+    <div class="rise">
+      <svg viewBox="0 0 520 192" role="img" aria-label="Population over time" onPointerMove={seek} onPointerDown={seek}>
+        {Array.from({ length: top / step + 1 }, (_, i) => i * step).map((v) => <g key={v}><path d={`M${X0} ${y(v)}H${X1}`} class="grid" /><text x={X0 - 6} y={y(v) + 4} text-anchor="end">{v}</text></g>)}
+        <text x={X0} y={Y0 + 17}>Start</text><text x={X1} y={Y0 + 17} text-anchor="end">Turn {n - 1}</text>
+        {[...data].sort((a, b) => Number(strong.has(a.id)) - Number(strong.has(b.id))).map((d) => <path key={d.id} d={d.v.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')} fill="none" stroke={colorOf(d.id)} stroke-width={strong.has(d.id) ? 2.6 : 1.6} stroke-linejoin="round" opacity={strong.has(d.id) ? 1 : 0.6} />)}
+        <path d={`M${x(at)} ${Y1}V${Y0}`} class="cross" />
+        {data.map((d) => <circle key={d.id} cx={x(at)} cy={y(d.v[at]!)} r={4} fill={colorOf(d.id)} class="dot" />)}
+        {ends.map((e) => <text key={e.id} x={X1 + 8} y={e.y + 4} class="name">{e.id === g.player ? 'You' : surname(e.id)}</text>)}
+        <rect width="520" height="192" fill="transparent" />
+      </svg>
+      <input class="slider" type="range" min={0} max={Math.max(1, n - 1)} value={at} aria-label="Turn" style={{ '--at': `${(at / Math.max(1, n - 1)) * 100}%` }} onInput={(e) => setAt(Math.min(n - 1, Number(e.currentTarget.value)))} />
+      <table><caption>{at ? `After turn ${at}` : 'At the start'}</caption><tbody>{rows.map((r) => <tr key={r.id}><td><i style={{ background: colorOf(r.id) }} />{r.id === g.player ? 'You' : surname(r.id)}</td><td>{r.v[at]! > 0 ? people1(r.v[at]!) : 'Fallen'}</td></tr>)}</tbody></table>
+    </div>
+  );
+}
+export function End() {
+  const g = game.value!;
+  const o = g.outcome!;
+  const won = o.winner === g.player;
+  const w = o.winner ?? g.player;
+  const t = nation(g, g.player).tally;
+  const L = LEADERS[w];
+  useEffect(() => { panel.value = null; }, []);
+  return (
+    <main class={cx('finale', won ? 'won' : 'over')} style={{ '--c': L.color }}>
+      <section class="verdict plate">
+        <div class="crt big"><Portrait of={w} mood={o.winner ? 'pleased' : 'afraid'} /></div>
         <div>
-          <h2>{sc.name}</h2>
-          <p class="lead">{sc.text}</p>
-          <p class="aim"><Icon name="crown" /><span>{sc.goal}</span></p>
-          <ul>{sc.rules.map((r) => <li key={r}>{r}</li>)}</ul>
-          <footer>
-            {sc.sides.length > 1 && <Strip value={me} only={sc.sides} onChange={setSide} />}
-            <Btn big kind="gold" sound="confirm" onClick={() => begin({ player: me, difficulty: sc.difficulty, seed: seedNow(), options: sc.options, ...(sc.powers ? { powers: sc.powers } : {}) }, sc.prepare)}>Begin as {FACTIONS[me].short}</Btn>
-          </footer>
+          <h1>{won ? 'The world is yours' : o.winner ? 'You have fallen' : 'Nobody is left'}</h1>
+          <p>{won ? `The last flag standing after ${turns(o.turn)}.` : o.winner ? `${L.title} ${L.name} rules what is left, after ${turns(o.turn)}.` : `It took ${turns(o.turn)}.`}</p>
+          {o.winner && <q>{L.lines.victory[0]}</q>}
+          <dl class="tally">
+            <div><dt>Launched</dt><dd>{t.launched}</dd></div><div><dt>Shot down</dt><dd>{t.stopped}</dd></div><div><dt>Won over</dt><dd>{people1(t.won)}</dd></div><div><dt>Killed</dt><dd>{people1(t.kills)}</dd></div><div><dt>Lost</dt><dd>{people1(t.lost)}</dd></div>
+          </dl>
+          <div class="row"><Btn kind="go" big onClick={() => begin({ player: g.player, rivals: g.order.slice(1), difficulty: g.difficulty })}>Play again</Btn><Btn big onClick={() => { quit(); screen.value = 'setup'; }}>New game</Btn><Btn big onClick={quit}>Title</Btn></div>
         </div>
       </section>
+      <section class="record plate"><h2>Population, in millions</h2><Rise g={g} /></section>
     </main>
   );
 }

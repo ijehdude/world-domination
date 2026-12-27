@@ -1,19 +1,19 @@
 import { signal } from '@preact/signals';
-import { FACTION_IDS } from '../content/factions';
+import { LEADER_IDS, type LeaderId } from '../content/leaders';
+import { nation, people } from '../core/rules';
 import { newGame, SAVE_VERSION } from '../core/setup';
-import { dateOf, key, regionsOf } from '../core/rules';
-import type { FactionId, GameState } from '../core/types';
+import type { Difficulty, Game } from '../core/types';
 
-const PREFIX = 'world-domination:save:';
+const PREFIX = 'world-domination:war:';
 export const SLOTS = ['auto', '1', '2', '3', '4', '5'] as const;
 export type Slot = (typeof SLOTS)[number];
-export interface SaveInfo { slot: Slot; at: number; faction: FactionId; turn: number; regions: number; difficulty: string; scenario: string | null; over: boolean }
+export interface SaveInfo { slot: Slot; at: number; leader: LeaderId; rivals: LeaderId[]; turn: number; people: number; difficulty: Difficulty; over: boolean }
 
 /** Bumped whenever a slot changes, so lists of saves redraw. */
 export const savesChanged = signal(0);
 
-export function save(slot: Slot, s: GameState): boolean {
-  const info: SaveInfo = { slot, at: Date.now(), faction: s.player, turn: s.turn, regions: regionsOf(s, s.player).length, difficulty: s.difficulty, scenario: s.options.scenario, over: !!s.outcome };
+export function save(slot: Slot, s: Game): boolean {
+  const info: SaveInfo = { slot, at: Date.now(), leader: s.player, rivals: s.order.slice(1), turn: s.turn, people: people(nation(s, s.player)), difficulty: s.difficulty, over: !!s.outcome };
   try {
     localStorage.setItem(PREFIX + slot, JSON.stringify({ v: SAVE_VERSION, info, state: s }));
     savesChanged.value++;
@@ -23,7 +23,7 @@ export function save(slot: Slot, s: GameState): boolean {
   }
 }
 /** Records whose entries come and go during a game, so only their being there can be checked. */
-const LOOSE = new Set(['memory', 'intel', 'flags', 'fleets', 'buildings', 'factions', 'pacts']);
+const LOOSE = new Set(['nations', 'stock', 'tech', 'opinion', 'truce', 'intel']);
 /** Does `x` have everything `like` has, of the same kinds? */
 function fits(x: unknown, like: unknown, name = ''): boolean {
   if (like === null) return x !== undefined;
@@ -32,26 +32,25 @@ function fits(x: unknown, like: unknown, name = ''): boolean {
   if (typeof like === 'string') return typeof x === 'string' || x === null;
   return typeof x === typeof like && (typeof x !== 'number' || Number.isFinite(x));
 }
-let model: GameState | null = null;
+let model: Game | null = null;
 /** A tab closed at the wrong moment, a full disk or a curious player can damage a save. It is told apart from a good one by comparing it with a new game. */
-export function intact(s: GameState | null | undefined): s is GameState {
-  model ??= newGame({ player: 'atlantic', difficulty: 'officer', seed: 1 });
+export function intact(s: Game | null | undefined): s is Game {
+  model ??= newGame({ player: 'atlantic', rivals: ['concord'], difficulty: 'normal', seed: 1 });
   const like = model;
   if (!fits(s, like) || !s) return false;
   const all = s.order;
-  return all.length > 1 && all.includes(s.player) && all.includes(s.active)
-    && all.every((f) => FACTION_IDS.includes(f) && fits(s.factions[f], like.factions[f]) && all.every((g) => f === g || fits(s.pacts[key(f, g)], like.pacts[key(f, g)])))
-    && Object.values(s.regions).every((r) => r.owner === null || all.includes(r.owner));
+  return all.length > 1 && all[0] === s.player && new Set(all).size === all.length
+    && all.every((id) => { const n = s.nations[id]; return LEADER_IDS.includes(id) && fits(n, nation(like, 'atlantic')) && n!.cities.length === 5 && n!.cities.every((c) => fits(c, nation(like, 'atlantic').cities[0])); });
 }
-function read(slot: Slot): { v: number; info: SaveInfo; state: GameState } | null {
+function read(slot: Slot): { v: number; info: SaveInfo; state: Game } | null {
   try {
-    const x = JSON.parse(localStorage.getItem(PREFIX + slot) ?? 'null') as { v: number; info: SaveInfo; state: GameState } | null;
+    const x = JSON.parse(localStorage.getItem(PREFIX + slot) ?? 'null') as { v: number; info: SaveInfo; state: Game } | null;
     return x && x.v === SAVE_VERSION && x.info && intact(x.state) ? x : null;
   } catch {
     return null;
   }
 }
-export const loadSave = (slot: Slot): GameState | null => read(slot)?.state ?? null;
+export const loadSave = (slot: Slot): Game | null => read(slot)?.state ?? null;
 export function listSaves(): SaveInfo[] {
   void savesChanged.value;
   return SLOTS.flatMap((slot) => { const x = read(slot); return x ? [{ ...x.info, slot }] : []; });
@@ -61,7 +60,7 @@ export function damaged(slot: Slot): boolean {
   try { return localStorage.getItem(PREFIX + slot) !== null && !read(slot); } catch { return false; }
 }
 /** The game in the automatic save, if starting or loading another would lose it for good. Going back to an earlier moment of the same game does not count. */
-export function atRisk(next?: GameState): SaveInfo | null {
+export function atRisk(next?: Game): SaveInfo | null {
   const a = read('auto');
   if (!a || a.state.outcome || a.state.turn < 2) return null;
   if (next && next.seed === a.state.seed && next.player === a.state.player) return null;
@@ -88,5 +87,3 @@ export function erase(slot: Slot) {
   try { localStorage.removeItem(PREFIX + slot); } catch { /* storage blocked: there was nothing to erase */ }
   savesChanged.value++;
 }
-export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-export const dateText = (turn: number) => { const d = dateOf(turn); return `${MONTHS[d.month]} ${d.year}`; };
